@@ -1,0 +1,37 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Semver bump
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    steps:
+      # Repo uses SHA-256 objects, which actions/checkout can't fetch; full clone also brings the tags.
+      - run: git clone --branch main "https://github.com/$GITHUB_REPOSITORY" .
+      - run: scripts/next-version.test.sh
+      - id: v
+        run: |
+          last=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+          echo "version=$(scripts/next-version.sh "$last" "${{ inputs.bump }}")" >> "$GITHUB_OUTPUT"
+      - run: ./build.sh
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+      - run: ditto -c -k --keepParent build/Tabalt.app "Tabalt-v${{ steps.v.outputs.version }}.zip"
+      - run: gh release create "v${{ steps.v.outputs.version }}" "Tabalt-v${{ steps.v.outputs.version }}.zip" --target "$GITHUB_SHA" --generate-notes --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}

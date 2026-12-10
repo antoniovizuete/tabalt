@@ -13,6 +13,16 @@ Tabalt brings Windows-style Alt+Tab to macOS: **⌥⇥ switches between windows*
 
 The menu bar item (`⌥⇥`) lets you toggle thumbnails, open Tabalt at login, or quit.
 
+## Download
+
+Grab `Tabalt-vX.Y.Z.zip` from [Releases](https://github.com/antoniovizuete/tabalt/releases/latest), unzip it and move `Tabalt.app` to `/Applications`.
+
+The app isn't notarized, so macOS will refuse to open it the first time. Clear the quarantine flag:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Tabalt.app
+```
+
 ## Build and run
 
 Requires macOS 14+ and the Xcode Command Line Tools (`xcode-select --install`).
