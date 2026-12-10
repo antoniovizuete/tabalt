@@ -1,0 +1,283 @@
+import Cocoa
+import ApplicationServices
+import ScreenCaptureKit
+import ServiceManagement
+
+// Private but long-stable APIs (AltTab relies on both).
+// Maps an AX window to its CGWindowID.
+@_silgen_name("_AXUIElementGetWindow")
+func _AXUIElementGetWindow(_ el: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
+// Builds an AX element from a raw id: the only way to reach windows on other Spaces (kAXWindows lists the current Space only).
+@_silgen_name("_AXUIElementCreateWithRemoteToken")
+func _AXUIElementCreateWithRemoteToken(_ data: CFData) -> Unmanaged<AXUIElement>?
+
+struct Win { let id: CGWindowID; let pid: pid_t; let ax: AXUIElement; let title: String; let icon: NSImage? }
+
+func step(_ i: Int, _ d: Int, _ n: Int) -> Int { ((i + d) % n + n) % n }
+
+func windowID(_ el: AXUIElement) -> CGWindowID? {
+    var id: CGWindowID = 0
+    return _AXUIElementGetWindow(el, &id) == .success ? id : nil
+}
+
+func axString(_ el: AXUIElement, _ attr: String) -> String? {
+    var ref: CFTypeRef?
+    AXUIElementCopyAttributeValue(el, attr as CFString, &ref)
+    return ref as? String
+}
+
+var axCache: [CGWindowID: AXUIElement] = [:]
+var notWindows: Set<CGWindowID> = [] // CG windows with no AX window behind them (helpers, overlays): never brute-force them again
+
+func resolveAX(pid: pid_t, missing: Set<CGWindowID>) {
+    var missing = missing
+    var ref: CFTypeRef?
+    AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXWindowsAttribute as CFString, &ref)
+    for w in (ref as? [AXUIElement]) ?? [] {
+        if let id = windowID(w), missing.remove(id) != nil { axCache[id] = w }
+    }
+    // Remote token layout: pid(4) + 0(4) + "coco"(4) + element id(8).
+    var token = Data(count: 20)
+    token.replaceSubrange(0..<4, with: withUnsafeBytes(of: pid) { Data($0) })
+    token.replaceSubrange(8..<12, with: withUnsafeBytes(of: Int32(0x636f636f)) { Data($0) })
+    for eid in UInt64(0)..<1000 {
+        if missing.isEmpty { break }
+        token.replaceSubrange(12..<20, with: withUnsafeBytes(of: eid) { Data($0) })
+        guard let el = _AXUIElementCreateWithRemoteToken(token as CFData)?.takeRetainedValue(),
+              let id = windowID(el), missing.remove(id) != nil else { continue }
+        axCache[id] = el
+    }
+    notWindows.formUnion(missing)
+}
+
+// CGWindowList is front-to-back, so visible windows come out in most-recently-used order.
+// shortcut: windows on other Spaces/minimized follow CG order, not true MRU; track focus changes if that matters.
+func listWindows() -> [Win] {
+    let infos = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    var cand: [(CGWindowID, NSRunningApplication)] = []
+    for info in infos where (info[kCGWindowLayer as String] as? Int) == 0 {
+        guard let pid = info[kCGWindowOwnerPID as String] as? pid_t,
+              let wid = info[kCGWindowNumber as String] as? CGWindowID, !notWindows.contains(wid),
+              let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular else { continue }
+        cand.append((wid, app))
+    }
+    let missing = Dictionary(grouping: cand.filter { axCache[$0.0] == nil }, by: { $0.1.processIdentifier })
+    for (pid, c) in missing { resolveAX(pid: pid, missing: Set(c.map { $0.0 })) }
+    return cand.compactMap { wid, app in
+        guard let ax = axCache[wid],
+              [kAXStandardWindowSubrole, kAXDialogSubrole].contains(axString(ax, kAXSubroleAttribute) ?? "") else { return nil }
+        let title = axString(ax, kAXTitleAttribute).flatMap { $0.isEmpty ? nil : $0 } ?? app.localizedName ?? "?"
+        return Win(id: wid, pid: app.processIdentifier, ax: ax, title: title, icon: app.icon)
+    }
+}
+
+// Via AX rather than NSRunningApplication.activate, which cooperative activation may ignore from a background app.
+func focus(_ w: Win) {
+    NSRunningApplication(processIdentifier: w.pid)?.unhide()
+    AXUIElementSetAttributeValue(w.ax, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+    AXUIElementSetAttributeValue(AXUIElementCreateApplication(w.pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    AXUIElementSetAttributeValue(w.ax, kAXMainAttribute as CFString, kCFBooleanTrue)
+    AXUIElementPerformAction(w.ax, kAXRaiseAction as CFString)
+}
+
+final class Switcher {
+    var wins: [Win] = []
+    var sel = 0
+    var tiles: [NSView] = []
+    var previews: [CGWindowID: NSImageView] = [:]
+    var thumbs: [CGWindowID: NSImage] = [:] // last capture, shown instantly next time while a fresh one loads
+    let stack = NSStackView()
+    let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    var active: Bool { panel.isVisible }
+
+    init() {
+        panel.level = .popUpMenu
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        let bg = NSVisualEffectView()
+        bg.material = .hudWindow
+        bg.state = .active
+        bg.wantsLayer = true
+        bg.layer?.cornerRadius = 14
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        bg.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: bg.leadingAnchor), stack.trailingAnchor.constraint(equalTo: bg.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: bg.topAnchor), stack.bottomAnchor.constraint(equalTo: bg.bottomAnchor),
+        ])
+        panel.contentView = bg
+    }
+
+    func show(_ d: Int) {
+        wins = listWindows()
+        guard !wins.isEmpty else { return }
+        let ids = Set(wins.map(\.id))
+        thumbs = thumbs.filter { ids.contains($0.key) }
+        build()
+        select(step(0, d, wins.count))
+        panel.center()
+        panel.orderFrontRegardless()
+        if UserDefaults.standard.bool(forKey: "thumbnails") { loadThumbs() }
+    }
+
+    func move(_ d: Int) { select(step(sel, d, wins.count)) }
+    func cancel() { panel.orderOut(nil) }
+    func commit() {
+        panel.orderOut(nil)
+        if wins.indices.contains(sel) { focus(wins[sel]) }
+    }
+
+    func select(_ i: Int) {
+        sel = i
+        for (j, t) in tiles.enumerated() {
+            t.layer?.backgroundColor = j == i ? NSColor.selectedContentBackgroundColor.cgColor : nil
+        }
+    }
+
+    func build() {
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        previews = [:]
+        tiles = wins.map(tile)
+        for start in stride(from: 0, to: tiles.count, by: 5) {
+            let row = NSStackView(views: Array(tiles[start..<min(start + 5, tiles.count)]))
+            row.alignment = .top
+            row.spacing = 8
+            stack.addArrangedSubview(row)
+        }
+        panel.setContentSize(stack.fittingSize)
+    }
+
+    func tile(_ w: Win) -> NSView {
+        let preview = NSImageView(image: thumbs[w.id] ?? w.icon ?? NSImage())
+        preview.imageScaling = .scaleProportionallyUpOrDown
+        preview.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        preview.heightAnchor.constraint(equalToConstant: 125).isActive = true
+        previews[w.id] = preview
+        let icon = NSImageView(image: w.icon ?? NSImage())
+        icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 16).isActive = true
+        let label = NSTextField(labelWithString: w.title)
+        label.font = .systemFont(ofSize: 12)
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let caption = NSStackView(views: [icon, label])
+        caption.spacing = 4
+        let t = NSStackView(views: [preview, caption])
+        t.orientation = .vertical
+        t.alignment = .leading
+        t.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+        t.widthAnchor.constraint(equalToConstant: 216).isActive = true
+        t.wantsLayer = true
+        t.layer?.cornerRadius = 8
+        t.setAccessibilityLabel(w.title)
+        return t
+    }
+
+    // First use triggers the Screen Recording prompt; without it captures fail and tiles keep the app icon.
+    func loadThumbs() {
+        let ids = wins.map(\.id)
+        Task { @MainActor in
+            guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false) else { return }
+            let byID = Dictionary(content.windows.map { ($0.windowID, $0) }, uniquingKeysWith: { a, _ in a })
+            for id in ids {
+                guard let w = byID[id] else { continue }
+                Task { @MainActor in
+                    let cfg = SCStreamConfiguration()
+                    cfg.width = 400
+                    cfg.height = max(1, Int(400 * w.frame.height / max(w.frame.width, 1)))
+                    cfg.showsCursor = false
+                    guard let img = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: w), configuration: cfg) else { return }
+                    let ns = NSImage(cgImage: img, size: NSSize(width: img.width, height: img.height))
+                    self.thumbs[id] = ns
+                    self.previews[id]?.image = ns
+                }
+            }
+        }
+    }
+}
+
+final class Menu: NSObject, NSMenuDelegate {
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    let thumbs = NSMenuItem(title: "Mostrar miniaturas", action: #selector(toggleThumbs), keyEquivalent: "")
+    let login = NSMenuItem(title: "Abrir al iniciar sesión", action: #selector(toggleLogin), keyEquivalent: "")
+
+    override init() {
+        super.init()
+        item.button?.title = "⌥⇥"
+        thumbs.target = self
+        login.target = self
+        let m = NSMenu()
+        m.delegate = self
+        m.addItem(thumbs)
+        m.addItem(login)
+        m.addItem(.separator())
+        m.addItem(withTitle: "Salir de Tabalt", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        item.menu = m
+    }
+
+    func menuWillOpen(_ m: NSMenu) {
+        thumbs.state = UserDefaults.standard.bool(forKey: "thumbnails") ? .on : .off
+        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+    }
+
+    @objc func toggleThumbs() { UserDefaults.standard.set(thumbs.state != .on, forKey: "thumbnails") }
+
+    @objc func toggleLogin() {
+        do { try login.state == .on ? SMAppService.mainApp.unregister() : SMAppService.mainApp.register() }
+        catch { NSAlert(error: error).runModal() }
+    }
+}
+
+let switcher = Switcher()
+var tap: CFMachPort?
+
+let callback: CGEventTapCallBack = { _, type, event, _ in
+    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+        if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+        return Unmanaged.passUnretained(event)
+    }
+    let flags = event.flags
+    if type == .flagsChanged {
+        if switcher.active && !flags.contains(.maskAlternate) { switcher.commit() } // Option released
+        return Unmanaged.passUnretained(event)
+    }
+    let key = event.getIntegerValueField(.keyboardEventKeycode)
+    let optOnly = flags.contains(.maskAlternate) && !flags.contains(.maskCommand) && !flags.contains(.maskControl)
+    if key == 48 && optOnly { // Tab
+        let d = flags.contains(.maskShift) ? -1 : 1
+        switcher.active ? switcher.move(d) : switcher.show(d)
+        return nil
+    }
+    if switcher.active && key == 53 { switcher.cancel(); return nil } // Esc
+    return Unmanaged.passUnretained(event)
+}
+
+assert(step(0, 1, 3) == 1 && step(0, -1, 3) == 2 && step(2, 1, 3) == 0 && step(0, 1, 1) == 0)
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+UserDefaults.standard.register(defaults: ["thumbnails": true])
+
+let trusted = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+                        eventsOfInterest: CGEventMask(1 << CGEventType.keyDown.rawValue | 1 << CGEventType.flagsChanged.rawValue),
+                        callback: callback, userInfo: nil)
+guard trusted, let tap else {
+    let alert = NSAlert()
+    alert.messageText = "Tabalt necesita permiso de Accesibilidad"
+    alert.informativeText = "Concédelo en Ajustes del Sistema › Privacidad y seguridad › Accesibilidad y vuelve a abrir Tabalt."
+    alert.runModal()
+    exit(1)
+}
+CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
+CGEvent.tapEnable(tap: tap, enable: true)
+
+_ = listWindows() // warm the AX cache so the first ⌥⇥ doesn't pay for the other-Spaces scan
+let menu = Menu()
+app.run()
