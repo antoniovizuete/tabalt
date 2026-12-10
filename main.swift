@@ -83,6 +83,14 @@ func focus(_ w: Win) {
 // Whole tile is one click target; acceptsFirstMouse because the switcher panel never becomes key.
 final class Tile: NSStackView {
     var onClick: () -> Void = {}
+    var onHover: () -> Void = {}
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        // activeAlways: the panel is never key, so the default (activeInKeyWindow) would never fire.
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+    override func mouseEntered(with event: NSEvent) { onHover() }
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}
@@ -155,6 +163,7 @@ final class Switcher {
         tiles = wins.map(tile)
         for (i, t) in tiles.enumerated() {
             t.onClick = { [unowned self] in self.select(i); self.commit() }
+            t.onHover = { [unowned self] in self.select(i) }
         }
         for start in stride(from: 0, to: tiles.count, by: 5) {
             let row = NSStackView(views: Array(tiles[start..<min(start + 5, tiles.count)]))
