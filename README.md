@@ -1,6 +1,10 @@
+<p align="center"><img src="assets/icon.png" width="128" alt="Tabalt icon"></p>
+
 # Tabalt
 
 Windows-style Alt+Tab for macOS: **⌥⇥ switches between windows**, not between apps like ⌘⇥.
+
+📖 Docs: https://antoniovizuete.github.io/tabalt/
 
 ## Usage
 
