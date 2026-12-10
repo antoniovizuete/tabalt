@@ -13,6 +13,16 @@ Tabalt trae el Alt+Tab de Windows a macOS: **⌥⇥ cambia entre ventanas**, no 
 
 El elemento de la barra de menús (`⌥⇥`) permite activar las miniaturas, abrir Tabalt al iniciar sesión o salir.
 
+## Descargar
+
+Descarga `Tabalt-vX.Y.Z.zip` desde [Releases](https://github.com/antoniovizuete/tabalt/releases/latest), descomprímelo y mueve `Tabalt.app` a `/Applications`.
+
+La app no está notarizada, así que macOS se negará a abrirla la primera vez. Quita la marca de cuarentena:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Tabalt.app
+```
+
 ## Compilar y ejecutar
 
 Requiere macOS 14+ y las Command Line Tools de Xcode (`xcode-select --install`).

@@ -19,6 +19,16 @@ Includes minimized windows, windows of hidden apps and windows on other Spaces, 
 
 Menu bar item (`⌥⇥`): show thumbnails, open at login, quit.
 
+## Download
+
+Grab `Tabalt-vX.Y.Z.zip` from [Releases](https://github.com/antoniovizuete/tabalt/releases/latest), unzip it and move `Tabalt.app` to `/Applications`.
+
+The app isn't notarized, so macOS will refuse to open it the first time. Clear the quarantine flag:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Tabalt.app
+```
+
 ## Build and run
 
 Requires macOS 14+ and the Xcode Command Line Tools (`xcode-select --install`).
@@ -36,6 +46,19 @@ For "Open at login", copy `build/Tabalt.app` to `/Applications` first.
 - **Screen Recording** (optional): for thumbnails. Without it the app icon is shown instead.
 
 The app is ad-hoc signed, so macOS may ask for permissions again after each rebuild.
+
+## Releasing
+
+Versions follow [SemVer](https://semver.org) and live only in git tags (`vX.Y.Z`). Every merge to `main` runs the **Release** workflow, which picks the bump from the [Conventional Commits](https://www.conventionalcommits.org) since the last tag:
+
+| Commits | Bump |
+|---|---|
+| `feat!:`, `fix!:`… or `BREAKING CHANGE:` | major |
+| `feat:` | minor |
+| `fix:`, `perf:` | patch |
+| anything else (`docs:`, `ci:`, `chore:`…) | no release |
+
+It then builds the app with that version and publishes a GitHub Release with the zip and auto-generated notes. With squash merges, the PR title is the commit message, so give PRs conventional titles.
 
 ## Limitations
 
