@@ -132,9 +132,10 @@ final class Tile: NSStackView {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
         // activeAlways: the panel is never key, so the default (activeInKeyWindow) would never fire.
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
     }
     override func mouseEntered(with event: NSEvent) { onHover() }
+    override func mouseMoved(with event: NSEvent) { onHover() }
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}
@@ -150,6 +151,7 @@ final class Switcher {
     let stack = NSStackView()
     let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     var active: Bool { panel.isVisible }
+    var openedAt: NSPoint? // pointer position at open; hover is ignored until it moves, so a cursor resting there doesn't steal the selection
 
     init() {
         panel.level = .popUpMenu
@@ -183,6 +185,7 @@ final class Switcher {
         mru.removeAll { !ids.contains($0) }
         build()
         select(step(0, d, wins.count))
+        openedAt = NSEvent.mouseLocation
         panel.center()
         panel.orderFrontRegardless()
         if UserDefaults.standard.bool(forKey: "thumbnails") { loadThumbs() }
@@ -208,7 +211,11 @@ final class Switcher {
         tiles = wins.map(tile)
         for (i, t) in tiles.enumerated() {
             t.onClick = { [unowned self] in self.select(i); self.commit() }
-            t.onHover = { [unowned self] in self.select(i) }
+            t.onHover = { [unowned self] in
+                if let p = self.openedAt, p == NSEvent.mouseLocation { return }
+                self.openedAt = nil
+                if self.sel != i { self.select(i) }
+            }
         }
         for start in stride(from: 0, to: tiles.count, by: 5) {
             let row = NSStackView(views: Array(tiles[start..<min(start + 5, tiles.count)]))
