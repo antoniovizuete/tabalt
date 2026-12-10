@@ -49,7 +49,16 @@ The app is ad-hoc signed, so macOS may ask for permissions again after each rebu
 
 ## Releasing
 
-Versions follow [SemVer](https://semver.org) and live only in git tags (`vX.Y.Z`). Run **Actions › Release › Run workflow** on `main` and pick `patch`, `minor` or `major`: it computes the next version from the latest tag, builds the app with it and publishes a GitHub Release with the zip and auto-generated notes.
+Versions follow [SemVer](https://semver.org) and live only in git tags (`vX.Y.Z`). Every merge to `main` runs the **Release** workflow, which picks the bump from the [Conventional Commits](https://www.conventionalcommits.org) since the last tag:
+
+| Commits | Bump |
+|---|---|
+| `feat!:`, `fix!:`… or `BREAKING CHANGE:` | major |
+| `feat:` | minor |
+| `fix:`, `perf:` | patch |
+| anything else (`docs:`, `ci:`, `chore:`…) | no release |
+
+It then builds the app with that version and publishes a GitHub Release with the zip and auto-generated notes. With squash merges, the PR title is the commit message, so give PRs conventional titles.
 
 ## Limitations
 

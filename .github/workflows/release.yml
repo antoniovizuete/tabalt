@@ -1,13 +1,9 @@
 name: Release
 
+# main only changes through PRs, so every push here is a merge.
 on:
-  workflow_dispatch:
-    inputs:
-      bump:
-        description: Semver bump
-        type: choice
-        options: [patch, minor, major]
-        default: patch
+  push:
+    branches: [main]
 
 permissions:
   contents: write
@@ -18,20 +14,24 @@ concurrency:
 
 jobs:
   release:
-    if: github.ref == 'refs/heads/main'
     runs-on: macos-latest
     steps:
       # Repo uses SHA-256 objects, which actions/checkout can't fetch; full clone also brings the tags.
-      - run: git clone --branch main "https://github.com/$GITHUB_REPOSITORY" .
-      - run: scripts/next-version.test.sh
+      - run: git clone --branch main "https://github.com/$GITHUB_REPOSITORY" . && git checkout -q "$GITHUB_SHA"
+      - run: scripts/release.test.sh
       - id: v
         run: |
           last=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
-          echo "version=$(scripts/next-version.sh "$last" "${{ inputs.bump }}")" >> "$GITHUB_OUTPUT"
-      - run: ./build.sh
+          bump=$(git log --format='%s%n%b' ${last:+"$last..HEAD"} | scripts/bump-type.sh)
+          echo "Last: ${last:-none}, bump: ${bump:-none}"
+          [ -n "$bump" ] && echo "version=$(scripts/next-version.sh "$last" "$bump")" >> "$GITHUB_OUTPUT" || true
+      - if: steps.v.outputs.version
+        run: ./build.sh
         env:
           VERSION: ${{ steps.v.outputs.version }}
-      - run: ditto -c -k --keepParent build/Tabalt.app "Tabalt-v${{ steps.v.outputs.version }}.zip"
-      - run: gh release create "v${{ steps.v.outputs.version }}" "Tabalt-v${{ steps.v.outputs.version }}.zip" --target "$GITHUB_SHA" --generate-notes --repo "$GITHUB_REPOSITORY"
+      - if: steps.v.outputs.version
+        run: ditto -c -k --keepParent build/Tabalt.app "Tabalt-v${{ steps.v.outputs.version }}.zip"
+      - if: steps.v.outputs.version
+        run: gh release create "v${{ steps.v.outputs.version }}" "Tabalt-v${{ steps.v.outputs.version }}.zip" --target "$GITHUB_SHA" --generate-notes --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}
