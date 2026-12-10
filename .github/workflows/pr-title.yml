@@ -1,0 +1,22 @@
+name: PR title
+
+# The release workflow derives the semver bump from Conventional Commits; with squash merges the PR title is the commit.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  pr-title:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          TITLE: ${{ github.event.pull_request.title }} # via env, never inlined into the script (injection)
+        run: |
+          if printf '%s' "$TITLE" | grep -Eq '^(feat|fix|perf|docs|ci|chore|refactor|test|build|style|revert)(\([^)]+\))?!?: .+'; then
+            echo "OK: $TITLE"
+          else
+            echo "::error::PR title must follow Conventional Commits, e.g. 'feat: add X', 'fix(ui): Y', 'feat!: breaking Z'. Got: $TITLE"
+            exit 1
+          fi
