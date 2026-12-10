@@ -204,8 +204,8 @@ final class Switcher {
 
 final class Menu: NSObject, NSMenuDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    let thumbs = NSMenuItem(title: "Mostrar miniaturas", action: #selector(toggleThumbs), keyEquivalent: "")
-    let login = NSMenuItem(title: "Abrir al iniciar sesión", action: #selector(toggleLogin), keyEquivalent: "")
+    let thumbs = NSMenuItem(title: "Show thumbnails", action: #selector(toggleThumbs), keyEquivalent: "")
+    let login = NSMenuItem(title: "Open at login", action: #selector(toggleLogin), keyEquivalent: "")
 
     override init() {
         super.init()
@@ -217,7 +217,7 @@ final class Menu: NSObject, NSMenuDelegate {
         m.addItem(thumbs)
         m.addItem(login)
         m.addItem(.separator())
-        m.addItem(withTitle: "Salir de Tabalt", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        m.addItem(withTitle: "Quit Tabalt", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = m
     }
 
@@ -270,8 +270,8 @@ tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, opt
                         callback: callback, userInfo: nil)
 guard trusted, let tap else {
     let alert = NSAlert()
-    alert.messageText = "Tabalt necesita permiso de Accesibilidad"
-    alert.informativeText = "Concédelo en Ajustes del Sistema › Privacidad y seguridad › Accesibilidad y vuelve a abrir Tabalt."
+    alert.messageText = "Tabalt needs Accessibility permission"
+    alert.informativeText = "Grant it in System Settings › Privacy & Security › Accessibility, then reopen Tabalt."
     alert.runModal()
     exit(1)
 }

@@ -1,39 +1,39 @@
 # Tabalt
 
-Alt+Tab al estilo Windows para macOS: **⌥⇥ cambia entre ventanas**, no entre aplicaciones como ⌘⇥.
+Windows-style Alt+Tab for macOS: **⌥⇥ switches between windows**, not between apps like ⌘⇥.
 
-## Uso
+## Usage
 
-| Atajo | Acción |
+| Shortcut | Action |
 |---|---|
-| ⌥⇥ | Abre el selector / siguiente ventana |
-| ⌥⇧⇥ | Ventana anterior |
-| Soltar ⌥ | Enfoca la ventana seleccionada |
-| Esc | Cancela |
+| ⌥⇥ | Open the switcher / next window |
+| ⌥⇧⇥ | Previous window |
+| Release ⌥ | Focus the selected window |
+| Esc | Cancel |
 
-Incluye ventanas minimizadas, de apps ocultas y de otros Spaces, con miniatura de cada una.
+Includes minimized windows, windows of hidden apps and windows on other Spaces, each with a thumbnail.
 
-Menú en la barra (`⌥⇥`): mostrar miniaturas, abrir al iniciar sesión, salir.
+Menu bar item (`⌥⇥`): show thumbnails, open at login, quit.
 
-## Compilar y ejecutar
+## Build and run
 
-Requiere macOS 14+ y las Command Line Tools de Xcode (`xcode-select --install`).
+Requires macOS 14+ and the Xcode Command Line Tools (`xcode-select --install`).
 
 ```sh
 ./build.sh
 open build/Tabalt.app
 ```
 
-Para "Abrir al iniciar sesión", copia antes `build/Tabalt.app` a `/Applications`.
+For "Open at login", copy `build/Tabalt.app` to `/Applications` first.
 
-## Permisos
+## Permissions
 
-- **Accesibilidad** (obligatorio): capturar ⌥⇥ y enfocar ventanas.
-- **Grabación de pantalla** (opcional): miniaturas. Sin él se muestra el icono de la app.
+- **Accessibility** (required): to capture ⌥⇥ and focus windows.
+- **Screen Recording** (optional): for thumbnails. Without it the app icon is shown instead.
 
-La app se firma ad-hoc, así que macOS puede volver a pedir los permisos tras cada recompilación.
+The app is ad-hoc signed, so macOS may ask for permissions again after each rebuild.
 
-## Limitaciones
+## Limitations
 
-- Usa APIs privadas de Accessibility (`_AXUIElementGetWindow`, `_AXUIElementCreateWithRemoteToken`) para encontrar ventanas en otros Spaces; una actualización de macOS podría romperlas.
-- Las ventanas del Space actual salen por uso reciente; las de otros Spaces y minimizadas, en el orden que da el sistema.
+- Uses private Accessibility APIs (`_AXUIElementGetWindow`, `_AXUIElementCreateWithRemoteToken`) to find windows on other Spaces; a macOS update could break them.
+- Windows on the current Space are listed in most-recently-used order; windows on other Spaces and minimized ones follow the order the system reports.
