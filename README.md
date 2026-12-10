@@ -14,6 +14,7 @@ Windows-style Alt+Tab for macOS: **⌥⇥ switches between windows**, not betwee
 | ⌥⇧⇥ | Previous window |
 | Release ⌥ | Focus the selected window |
 | Esc | Cancel |
+| Click a thumbnail | Focus that window |
 
 Includes minimized windows, windows of hidden apps and windows on other Spaces, each with a thumbnail.
 

@@ -80,10 +80,19 @@ func focus(_ w: Win) {
     AXUIElementPerformAction(w.ax, kAXRaiseAction as CFString)
 }
 
+// Whole tile is one click target; acceptsFirstMouse because the switcher panel never becomes key.
+final class Tile: NSStackView {
+    var onClick: () -> Void = {}
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) { onClick() }
+}
+
 final class Switcher {
     var wins: [Win] = []
     var sel = 0
-    var tiles: [NSView] = []
+    var tiles: [Tile] = []
     var previews: [CGWindowID: NSImageView] = [:]
     var thumbs: [CGWindowID: NSImage] = [:] // last capture, shown instantly next time while a fresh one loads
     let stack = NSStackView()
@@ -144,6 +153,9 @@ final class Switcher {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         previews = [:]
         tiles = wins.map(tile)
+        for (i, t) in tiles.enumerated() {
+            t.onClick = { [unowned self] in self.select(i); self.commit() }
+        }
         for start in stride(from: 0, to: tiles.count, by: 5) {
             let row = NSStackView(views: Array(tiles[start..<min(start + 5, tiles.count)]))
             row.alignment = .top
@@ -153,7 +165,7 @@ final class Switcher {
         panel.setContentSize(stack.fittingSize)
     }
 
-    func tile(_ w: Win) -> NSView {
+    func tile(_ w: Win) -> Tile {
         let preview = NSImageView(image: thumbs[w.id] ?? w.icon ?? NSImage())
         preview.imageScaling = .scaleProportionallyUpOrDown
         preview.widthAnchor.constraint(equalToConstant: 200).isActive = true
@@ -168,7 +180,7 @@ final class Switcher {
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let caption = NSStackView(views: [icon, label])
         caption.spacing = 4
-        let t = NSStackView(views: [preview, caption])
+        let t = Tile(views: [preview, caption])
         t.orientation = .vertical
         t.alignment = .leading
         t.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)

@@ -10,6 +10,7 @@ Tabalt brings Windows-style Alt+Tab to macOS: **⌥⇥ switches between windows*
 | ⌥⇧⇥ | Previous window |
 | Release ⌥ | Focus the selected window |
 | Esc | Cancel |
+| Click a thumbnail | Focus that window |
 
 The menu bar item (`⌥⇥`) lets you toggle thumbnails, open Tabalt at login, or quit.
 
