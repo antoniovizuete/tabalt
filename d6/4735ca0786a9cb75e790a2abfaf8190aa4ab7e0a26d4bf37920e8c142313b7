@@ -1,0 +1,23 @@
+main.swift
+  s_297923006e7063::t_c151b1781a47dc 119
+  s_297923006e7063::t_6fce74c864a3a5 109,114
+  s_297923006e7063::t_da29d4f8af1b9f 183
+  s_297923006e7063::t_89f15fc2bbb8e2 53-97
+  s_297923006e7063::t_0205c51be2599e 347-348
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d64735ca0786a9cb75e790a2abfaf8190aa4ab7e0a26d4bf37920e8c142313b7",
+  "prompts": {},
+  "sessions": {
+    "s_297923006e7063": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5843952b-f426-4dbb-9ee7-f71f51604635",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Rafael Pérez <rafael.perez@lansweeper.com>"
+    }
+  }
+}
