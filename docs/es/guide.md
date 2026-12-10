@@ -10,6 +10,8 @@ Tabalt trae el Alt+Tab de Windows a macOS: **⌥⇥ cambia entre ventanas**, no 
 | ⌥⇧⇥ | Ventana anterior |
 | Soltar ⌥ | Enfoca la ventana seleccionada |
 | Esc | Cancela |
+| Ratón sobre una miniatura | La selecciona |
+| Clic en una miniatura | Enfoca esa ventana |
 
 El elemento de la barra de menús (`⌥⇥`) permite activar las miniaturas, abrir Tabalt al iniciar sesión o salir.
 
