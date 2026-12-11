@@ -114,14 +114,18 @@ func listWindows() -> [Win] {
     })
 }
 
-// Via AX rather than NSRunningApplication.activate, which cooperative activation may ignore from a background app.
+// activate() without .activateAllWindows brings only the main window forward; kAXFrontmostAttribute raises every window, like ⌘⇥.
 func focus(_ w: Win) {
     touch(w.id)
-    NSRunningApplication(processIdentifier: w.pid)?.unhide()
+    let app = NSRunningApplication(processIdentifier: w.pid)
+    app?.unhide()
     AXUIElementSetAttributeValue(w.ax, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
-    AXUIElementSetAttributeValue(AXUIElementCreateApplication(w.pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
     AXUIElementSetAttributeValue(w.ax, kAXMainAttribute as CFString, kCFBooleanTrue)
     AXUIElementPerformAction(w.ax, kAXRaiseAction as CFString)
+    // Cooperative activation may refuse a background app; then fall back to AX, which focuses but raises all windows.
+    if app?.activate() != true {
+        AXUIElementSetAttributeValue(AXUIElementCreateApplication(w.pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    }
 }
 
 // Whole tile is one click target; acceptsFirstMouse because the switcher panel never becomes key.
