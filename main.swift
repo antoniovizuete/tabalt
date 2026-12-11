@@ -50,8 +50,8 @@ func resolveAX(pid: pid_t, missing: Set<CGWindowID>) {
     notWindows.formUnion(missing)
 }
 
-// CGWindowList is front-to-back, so visible windows come out in most-recently-used order.
-// shortcut: windows on other Spaces/minimized follow CG order, not true MRU; track focus changes if that matters.
+// .optionAll is NOT in z-order, so visible windows are ranked by the on-screen list (front-to-back = most recently used).
+// shortcut: windows on other Spaces/minimized go last in CG order, not true MRU; track focus changes if that matters.
 func listWindows() -> [Win] {
     let infos = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     var cand: [(CGWindowID, NSRunningApplication)] = []
@@ -63,6 +63,12 @@ func listWindows() -> [Win] {
     }
     let missing = Dictionary(grouping: cand.filter { axCache[$0.0] == nil }, by: { $0.1.processIdentifier })
     for (pid, c) in missing { resolveAX(pid: pid, missing: Set(c.map { $0.0 })) }
+    let front = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? [])
+        .compactMap { $0[kCGWindowNumber as String] as? CGWindowID }
+    let rank = Dictionary(front.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+    cand = cand.enumerated()
+        .sorted { (rank[$0.element.0] ?? .max, $0.offset) < (rank[$1.element.0] ?? .max, $1.offset) }
+        .map(\.element)
     return cand.compactMap { wid, app in
         guard let ax = axCache[wid],
               [kAXStandardWindowSubrole, kAXDialogSubrole].contains(axString(ax, kAXSubroleAttribute) ?? "") else { return nil }
