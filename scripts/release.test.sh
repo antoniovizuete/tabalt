@@ -27,3 +27,22 @@ BREAKING CHANGE: removed y"             major
 b "Merge pull request #3 from x/feat
 feature: not conventional"              ""
 echo "ok bump"
+notes=$(printf '%s\n' "feat: add hover (#4)" "fix(ui): raise one window (#7)" "docs: readme" "feat!: new shortcut" "perf: faster scan" | ./changelog.sh)
+want='### ⚠️ Breaking changes
+
+- new shortcut
+
+### Features
+
+- add hover (#4)
+
+### Fixes
+
+- raise one window (#7)
+
+### Performance
+
+- faster scan'
+[ "$notes" = "$want" ] || { echo "FAIL changelog:"; echo "$notes"; exit 1; }
+[ -z "$(printf '%s\n' "docs: x" "ci: y" | ./changelog.sh)" ] || { echo "FAIL changelog: non-release commits produced notes"; exit 1; }
+echo "ok changelog"
