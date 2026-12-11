@@ -15,6 +15,6 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 # No -O: keeps the startup assert self-check active.
-swiftc -swift-version 5 main.swift -o "$APP/Contents/MacOS/Tabalt"
+swiftc -swift-version 5 main.swift -F /System/Library/PrivateFrameworks -framework SkyLight -o "$APP/Contents/MacOS/Tabalt"
 codesign --force -s - "$APP"
 echo "Built $APP"
