@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  actions: write # to re-run the docs deploy so the Changelog page picks up the new release
 
 concurrency:
   group: release
@@ -24,7 +25,12 @@ jobs:
           last=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
           bump=$(git log --format='%s%n%b' ${last:+"$last..HEAD"} | scripts/bump-type.sh)
           echo "Last: ${last:-none}, bump: ${bump:-none}"
-          [ -n "$bump" ] && echo "version=$(scripts/next-version.sh "$last" "$bump")" >> "$GITHUB_OUTPUT" || true
+          [ -n "$bump" ] || exit 0
+          version=$(scripts/next-version.sh "$last" "$bump")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          git log --format='%s' ${last:+"$last..HEAD"} | scripts/changelog.sh > notes.md
+          [ -n "$last" ] && printf '**Full changelog:** https://github.com/%s/compare/%s...v%s\n' "$GITHUB_REPOSITORY" "$last" "$version" >> notes.md
+          cat notes.md
       - if: steps.v.outputs.version
         run: ./build.sh
         env:
@@ -32,6 +38,11 @@ jobs:
       - if: steps.v.outputs.version
         run: ditto -c -k --keepParent build/Tabalt.app "Tabalt-v${{ steps.v.outputs.version }}.zip"
       - if: steps.v.outputs.version
-        run: gh release create "v${{ steps.v.outputs.version }}" "Tabalt-v${{ steps.v.outputs.version }}.zip" --target "$GITHUB_SHA" --generate-notes --repo "$GITHUB_REPOSITORY"
+        run: gh release create "v${{ steps.v.outputs.version }}" "Tabalt-v${{ steps.v.outputs.version }}.zip" --target "$GITHUB_SHA" --notes-file notes.md --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      # Releases created with GITHUB_TOKEN don't trigger other workflows, so start the docs deploy explicitly.
+      - if: steps.v.outputs.version
+        run: gh workflow run docs.yml --ref main --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}

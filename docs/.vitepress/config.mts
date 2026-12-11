@@ -15,7 +15,7 @@ export default defineConfig({
       lang: 'en',
       description: 'Windows-style Alt+Tab window switcher for macOS',
       themeConfig: {
-        nav: [{ text: 'Guide', link: '/guide' }],
+        nav: [{ text: 'Guide', link: '/guide' }, { text: 'Changelog', link: '/changelog' }],
         sidebar: [{ text: 'Guide', items: [
           { text: 'Getting started', link: '/guide' },
           { text: 'Permissions', link: '/guide#permissions' },
@@ -28,7 +28,7 @@ export default defineConfig({
       lang: 'es',
       description: 'Alt+Tab al estilo Windows para cambiar de ventana en macOS',
       themeConfig: {
-        nav: [{ text: 'Guía', link: '/es/guide' }],
+        nav: [{ text: 'Guía', link: '/es/guide' }, { text: 'Novedades', link: '/es/changelog' }],
         sidebar: [{ text: 'Guía', items: [
           { text: 'Primeros pasos', link: '/es/guide' },
           { text: 'Permisos', link: '/es/guide#permisos' },
