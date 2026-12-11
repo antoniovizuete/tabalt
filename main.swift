@@ -50,8 +50,51 @@ func resolveAX(pid: pid_t, missing: Set<CGWindowID>) {
     notWindows.formUnion(missing)
 }
 
-// CGWindowList is front-to-back, so visible windows come out in most-recently-used order.
-// shortcut: windows on other Spaces/minimized follow CG order, not true MRU; track focus changes if that matters.
+var mru: [CGWindowID] = [] // most recently focused first; windows never seen focused fall back to CG front-to-back order
+var observers: [pid_t: AXObserver] = [:]
+
+func touch(_ id: CGWindowID) {
+    mru.removeAll { $0 == id }
+    mru.insert(id, at: 0)
+}
+
+func focusedWindow(_ pid: pid_t) -> CGWindowID? {
+    var ref: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute as CFString, &ref) == .success,
+          let ref, CFGetTypeID(ref) == AXUIElementGetTypeID() else { return nil }
+    return windowID(ref as! AXUIElement)
+}
+
+// Catches window changes inside an app (⌘`, clicks), which app activation alone misses.
+func observe(_ app: NSRunningApplication) {
+    let pid = app.processIdentifier
+    guard app.activationPolicy == .regular, observers[pid] == nil else { return }
+    var obs: AXObserver?
+    guard AXObserverCreate(pid, { _, el, _, _ in if let id = windowID(el) { touch(id) } }, &obs) == .success, let obs else { return }
+    AXObserverAddNotification(obs, AXUIElementCreateApplication(pid), kAXFocusedWindowChangedNotification as CFString, nil)
+    CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(obs), .commonModes)
+    observers[pid] = obs
+}
+
+func trackFocus() {
+    NSWorkspace.shared.runningApplications.forEach(observe)
+    let nc = NSWorkspace.shared.notificationCenter
+    nc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { n in
+        guard let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+        observe(app)
+        if let id = focusedWindow(app.processIdentifier) { touch(id) }
+    }
+    nc.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { n in
+        guard let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+        observers.removeValue(forKey: app.processIdentifier)
+    }
+}
+
+func mruSorted(_ wins: [Win]) -> [Win] {
+    let rank = Dictionary(mru.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+    return wins.enumerated().sorted { (rank[$0.element.id] ?? Int.max, $0.offset) < (rank[$1.element.id] ?? Int.max, $1.offset) }.map(\.element)
+}
+
 func listWindows() -> [Win] {
     let infos = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     var cand: [(CGWindowID, NSRunningApplication)] = []
@@ -63,16 +106,17 @@ func listWindows() -> [Win] {
     }
     let missing = Dictionary(grouping: cand.filter { axCache[$0.0] == nil }, by: { $0.1.processIdentifier })
     for (pid, c) in missing { resolveAX(pid: pid, missing: Set(c.map { $0.0 })) }
-    return cand.compactMap { wid, app in
+    return mruSorted(cand.compactMap { wid, app in
         guard let ax = axCache[wid],
               [kAXStandardWindowSubrole, kAXDialogSubrole].contains(axString(ax, kAXSubroleAttribute) ?? "") else { return nil }
         let title = axString(ax, kAXTitleAttribute).flatMap { $0.isEmpty ? nil : $0 } ?? app.localizedName ?? "?"
         return Win(id: wid, pid: app.processIdentifier, ax: ax, title: title, icon: app.icon)
-    }
+    })
 }
 
 // Via AX rather than NSRunningApplication.activate, which cooperative activation may ignore from a background app.
 func focus(_ w: Win) {
+    touch(w.id)
     NSRunningApplication(processIdentifier: w.pid)?.unhide()
     AXUIElementSetAttributeValue(w.ax, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
     AXUIElementSetAttributeValue(AXUIElementCreateApplication(w.pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
@@ -88,9 +132,10 @@ final class Tile: NSStackView {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
         // activeAlways: the panel is never key, so the default (activeInKeyWindow) would never fire.
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
     }
     override func mouseEntered(with event: NSEvent) { onHover() }
+    override func mouseMoved(with event: NSEvent) { onHover() }
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}
@@ -106,6 +151,7 @@ final class Switcher {
     let stack = NSStackView()
     let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     var active: Bool { panel.isVisible }
+    var openedAt: NSPoint? // pointer position at open; hover is ignored until it moves, so a cursor resting there doesn't steal the selection
 
     init() {
         panel.level = .popUpMenu
@@ -136,8 +182,10 @@ final class Switcher {
         guard !wins.isEmpty else { return }
         let ids = Set(wins.map(\.id))
         thumbs = thumbs.filter { ids.contains($0.key) }
+        mru.removeAll { !ids.contains($0) }
         build()
         select(step(0, d, wins.count))
+        openedAt = NSEvent.mouseLocation
         panel.center()
         panel.orderFrontRegardless()
         if UserDefaults.standard.bool(forKey: "thumbnails") { loadThumbs() }
@@ -163,7 +211,11 @@ final class Switcher {
         tiles = wins.map(tile)
         for (i, t) in tiles.enumerated() {
             t.onClick = { [unowned self] in self.select(i); self.commit() }
-            t.onHover = { [unowned self] in self.select(i) }
+            t.onHover = { [unowned self] in
+                if let p = self.openedAt, p == NSEvent.mouseLocation { return }
+                self.openedAt = nil
+                if self.sel != i { self.select(i) }
+            }
         }
         for start in stride(from: 0, to: tiles.count, by: 5) {
             let row = NSStackView(views: Array(tiles[start..<min(start + 5, tiles.count)]))
@@ -299,6 +351,7 @@ guard trusted, let tap else {
 CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
 CGEvent.tapEnable(tap: tap, enable: true)
 
-_ = listWindows() // warm the AX cache so the first ⌥⇥ doesn't pay for the other-Spaces scan
+mru = listWindows().map(\.id) // also warms the AX cache so the first ⌥⇥ doesn't pay for the other-Spaces scan
+trackFocus()
 let menu = Menu()
 app.run()
