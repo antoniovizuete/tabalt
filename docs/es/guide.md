@@ -47,5 +47,5 @@ Concédelos en **Ajustes del Sistema › Privacidad y seguridad**. La app se fir
 
 ## Limitaciones
 
-- Usa APIs privadas de macOS: Accessibility (`_AXUIElementGetWindow`, `_AXUIElementCreateWithRemoteToken`) para encontrar ventanas en otros Spaces, y SkyLight (`_SLPSSetFrontProcessWithOptions`, `SLPSPostEventRecordTo`) para traer al frente una sola ventana en lugar de todas las de la app. Una actualización de macOS podría romperlas.
+- Usa APIs privadas de Accessibility (`_AXUIElementGetWindow`, `_AXUIElementCreateWithRemoteToken`) para encontrar ventanas en otros Spaces; una actualización de macOS podría romperlas.
 - Las ventanas del Space actual salen por uso reciente; las de otros Spaces y las minimizadas, en el orden que da el sistema.

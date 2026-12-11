@@ -114,36 +114,18 @@ func listWindows() -> [Win] {
     })
 }
 
-// Private HIServices/SkyLight APIs (AltTab relies on them): activating an app the public way raises ALL its windows, like ⌘⇥.
-@_silgen_name("GetProcessForPID")
-func GetProcessForPID(_ pid: pid_t, _ psn: UnsafeMutablePointer<ProcessSerialNumber>) -> OSStatus
-@_silgen_name("_SLPSSetFrontProcessWithOptions")
-func _SLPSSetFrontProcessWithOptions(_ psn: UnsafeMutablePointer<ProcessSerialNumber>, _ wid: CGWindowID, _ mode: UInt32) -> CGError
-@_silgen_name("SLPSPostEventRecordTo")
-func SLPSPostEventRecordTo(_ psn: UnsafeMutablePointer<ProcessSerialNumber>, _ bytes: UnsafeMutablePointer<UInt8>) -> CGError
-
-// Brings only this window forward: front-process-with-window, then a synthetic key-window event pair (layout from AltTab).
+// activate() without .activateAllWindows brings only the main window forward; kAXFrontmostAttribute raises every window, like ⌘⇥.
 func focus(_ w: Win) {
     touch(w.id)
-    NSRunningApplication(processIdentifier: w.pid)?.unhide()
+    let app = NSRunningApplication(processIdentifier: w.pid)
+    app?.unhide()
     AXUIElementSetAttributeValue(w.ax, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
-    var psn = ProcessSerialNumber()
-    if GetProcessForPID(w.pid, &psn) == noErr {
-        _ = _SLPSSetFrontProcessWithOptions(&psn, w.id, 0x200) // kCPSUserGenerated
-        var bytes = [UInt8](repeating: 0, count: 0xf8)
-        bytes[0x04] = 0xf8
-        bytes[0x3a] = 0x10
-        withUnsafeBytes(of: w.id) { bytes.replaceSubrange(0x3c..<0x40, with: $0) }
-        for i in 0x20..<0x30 { bytes[i] = 0xff }
-        bytes[0x08] = 0x01
-        _ = SLPSPostEventRecordTo(&psn, &bytes)
-        bytes[0x08] = 0x02
-        _ = SLPSPostEventRecordTo(&psn, &bytes)
-    } else {
-        AXUIElementSetAttributeValue(AXUIElementCreateApplication(w.pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-    }
     AXUIElementSetAttributeValue(w.ax, kAXMainAttribute as CFString, kCFBooleanTrue)
     AXUIElementPerformAction(w.ax, kAXRaiseAction as CFString)
+    // Cooperative activation may refuse a background app; then fall back to AX, which focuses but raises all windows.
+    if app?.activate() != true {
+        AXUIElementSetAttributeValue(AXUIElementCreateApplication(w.pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    }
 }
 
 // Whole tile is one click target; acceptsFirstMouse because the switcher panel never becomes key.

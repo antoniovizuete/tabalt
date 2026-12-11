@@ -64,5 +64,5 @@ It then builds the app with that version and publishes a GitHub Release with the
 
 ## Limitations
 
-- Uses private macOS APIs: Accessibility (`_AXUIElementGetWindow`, `_AXUIElementCreateWithRemoteToken`) to find windows on other Spaces, and SkyLight (`_SLPSSetFrontProcessWithOptions`, `SLPSPostEventRecordTo`) to raise a single window instead of all the app's windows. A macOS update could break them.
+- Uses private Accessibility APIs (`_AXUIElementGetWindow`, `_AXUIElementCreateWithRemoteToken`) to find windows on other Spaces; a macOS update could break them.
 - Windows on the current Space are listed in most-recently-used order; windows on other Spaces and minimized ones follow the order the system reports.
