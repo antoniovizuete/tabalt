@@ -17,4 +17,9 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 # No -O: keeps the startup assert self-check active.
 swiftc -swift-version 5 main.swift -o "$APP/Contents/MacOS/Tabalt"
 codesign --force -s - "$APP"
+# Ad-hoc signature changes every build, so macOS keeps stale grants that no longer match; drop them so the app asks again.
+if [ -z "$CI" ]; then
+  tccutil reset Accessibility local.tabalt >/dev/null 2>&1 || true
+  tccutil reset ScreenCapture local.tabalt >/dev/null 2>&1 || true
+fi
 echo "Built $APP"
