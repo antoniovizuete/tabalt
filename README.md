@@ -31,6 +31,14 @@ The app isn't notarized, so macOS will refuse to open it the first time. Clear t
 xattr -dr com.apple.quarantine /Applications/Tabalt.app
 ```
 
+## Updates
+
+Tabalt checks [GitHub Releases](https://github.com/antoniovizuete/tabalt/releases) at launch and once a day (or on demand via **Check for Updates…** in the menu bar item). When a new version is out it shows the release notes and offers **Install and Relaunch**: it downloads the zip, checks it is Tabalt at the advertised version, swaps the app in place and reopens it. If the app lives somewhere it can't write to, it opens the release page instead.
+
+Because the app is ad-hoc signed, macOS forgets the Accessibility and Screen Recording grants after each update; Tabalt clears the stale entries and asks again. Local builds (`0.0.0`) never update themselves.
+
+See the [changelog](https://antoniovizuete.github.io/tabalt/changelog) for what changed in each version.
+
 ## Build and run
 
 Requires macOS 14+ and the Xcode Command Line Tools (`xcode-select --install`).

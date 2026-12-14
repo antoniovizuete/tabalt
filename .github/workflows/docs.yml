@@ -28,6 +28,8 @@ jobs:
       - uses: actions/configure-pages@v5
       - run: npm ci
       - run: npm run docs:build
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # changelog loader: avoids the unauthenticated API rate limit
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs/.vitepress/dist
