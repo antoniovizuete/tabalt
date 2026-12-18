@@ -218,6 +218,10 @@ final class Switcher {
         }
         peek.ignoresMouseEvents = true
         peekImage.imageScaling = .scaleAxesIndependently
+        peekImage.wantsLayer = true
+        peekImage.layer?.borderWidth = 4
+        peekImage.layer?.cornerRadius = 12 // roughly the corner radius of macOS windows
+        peekImage.layer?.masksToBounds = true
         peek.contentView = peekImage
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -388,8 +392,9 @@ final class Switcher {
     // Red/yellow/green dots over the thumbnail's top-left corner: close, minimize, full screen.
     func addControls(_ t: Tile, on preview: NSView, _ w: Win, _ s: CGFloat) {
         let d = 12 * s, gap = 6 * s
-        let bar = NSView(frame: NSRect(x: 6 * s, y: 125 * s - d - 6 * s, width: 3 * d + 2 * gap, height: d))
-        bar.autoresizingMask = [.maxXMargin, .minYMargin]
+        // Constraints, not a frame: the preview has no size yet, so autoresizing would push the bar out of view.
+        let bar = NSView()
+        bar.translatesAutoresizingMaskIntoConstraints = false
         bar.isHidden = true
         let items: [(NSColor, String, () -> Void)] = [
             (.systemRed, "Close", { [unowned self] in self.close(w) }),
@@ -406,6 +411,10 @@ final class Switcher {
             t.actions.append((dot, item.2))
         }
         preview.addSubview(bar)
+        NSLayoutConstraint.activate([
+            bar.leadingAnchor.constraint(equalTo: preview.leadingAnchor, constant: 6 * s), bar.topAnchor.constraint(equalTo: preview.topAnchor, constant: 6 * s),
+            bar.widthAnchor.constraint(equalToConstant: 3 * d + 2 * gap), bar.heightAnchor.constraint(equalToConstant: d),
+        ])
         t.controls = bar
     }
 
@@ -443,6 +452,7 @@ final class Switcher {
         let id = w.windowID
         // SCWindow.frame is top-left based on the primary display; Cocoa is bottom-left.
         let top = NSScreen.screens.first?.frame.maxY ?? 0
+        peekImage.layer?.borderColor = NSColor.controlAccentColor.cgColor // read each time: the user may change it
         peek.setFrame(NSRect(x: w.frame.minX, y: top - w.frame.maxY, width: w.frame.width, height: w.frame.height), display: false)
         peekImage.image = thumbs[id]
         if thumbs[id] == nil { peek.orderOut(nil) } else { peek.order(.below, relativeTo: panel.windowNumber) }
@@ -753,11 +763,14 @@ final class Settings: NSObject {
             w.title = "Tabalt Settings"
             w.styleMask = [.titled, .closable]
             w.isReleasedWhenClosed = false
+            w.collectionBehavior = .moveToActiveSpace // follow the user instead of staying on the Space it was first opened on
             w.center()
             window = w
         }
-        NSApp.activate()
+        // Cooperative activate() is often refused for a menu bar app while another app is frontmost.
+        NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        window?.orderFrontRegardless()
     }
 }
 
