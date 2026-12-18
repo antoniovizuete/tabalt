@@ -388,8 +388,9 @@ final class Switcher {
     // Red/yellow/green dots over the thumbnail's top-left corner: close, minimize, full screen.
     func addControls(_ t: Tile, on preview: NSView, _ w: Win, _ s: CGFloat) {
         let d = 12 * s, gap = 6 * s
-        let bar = NSView(frame: NSRect(x: 6 * s, y: 125 * s - d - 6 * s, width: 3 * d + 2 * gap, height: d))
-        bar.autoresizingMask = [.maxXMargin, .minYMargin]
+        // Constraints, not a frame: the preview has no size yet, so autoresizing would push the bar out of view.
+        let bar = NSView()
+        bar.translatesAutoresizingMaskIntoConstraints = false
         bar.isHidden = true
         let items: [(NSColor, String, () -> Void)] = [
             (.systemRed, "Close", { [unowned self] in self.close(w) }),
@@ -406,6 +407,10 @@ final class Switcher {
             t.actions.append((dot, item.2))
         }
         preview.addSubview(bar)
+        NSLayoutConstraint.activate([
+            bar.leadingAnchor.constraint(equalTo: preview.leadingAnchor, constant: 6 * s), bar.topAnchor.constraint(equalTo: preview.topAnchor, constant: 6 * s),
+            bar.widthAnchor.constraint(equalToConstant: 3 * d + 2 * gap), bar.heightAnchor.constraint(equalToConstant: d),
+        ])
         t.controls = bar
     }
 
