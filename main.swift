@@ -443,6 +443,8 @@ let callback: CGEventTapCallBack = { _, type, event, _ in
     let flags = event.flags
     if type == .flagsChanged {
         if switcher.active && !flags.contains(.maskAlternate) { switcher.commit() } // Option released
+        // Shift pressed (keycodes 56/60, flag set = down) steps back without needing Tab.
+        else if switcher.active && flags.contains(.maskShift) && [56, 60].contains(event.getIntegerValueField(.keyboardEventKeycode)) { switcher.move(-1) }
         return Unmanaged.passUnretained(event)
     }
     let key = event.getIntegerValueField(.keyboardEventKeycode)

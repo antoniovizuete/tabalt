@@ -7,7 +7,7 @@ Tabalt brings Windows-style Alt+Tab to macOS: **⌥⇥ switches between windows*
 | Shortcut | Action |
 |---|---|
 | ⌥⇥ | Open the switcher / next window |
-| ⌥⇧⇥ | Previous window |
+| ⌥⇧⇥, or ⇧ while the switcher is open | Previous window |
 | Release ⌥ | Focus the selected window |
 | Esc | Cancel |
 | Hover a thumbnail | Select it |
