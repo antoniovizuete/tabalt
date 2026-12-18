@@ -13,7 +13,13 @@ Tabalt trae el Alt+Tab de Windows a macOS: **⌥⇥ cambia entre ventanas**, no 
 | Ratón sobre una miniatura | La selecciona |
 | Clic en una miniatura | Enfoca esa ventana |
 
-El elemento de la barra de menús (`⌥⇥`) permite activar las miniaturas, abrir Tabalt al iniciar sesión o salir.
+El elemento de la barra de menús (`⌥⇥`) abre **Settings…** (⌘,), busca actualizaciones o sale. En los ajustes puedes elegir:
+
+- **Estilo**: miniaturas, iconos de app o títulos.
+- **Tamaño**: pequeño, mediano, grande o automático (el mayor que cabe en pantalla).
+- **Tema**: claro, oscuro o el del sistema.
+- **Previsualizar la ventana seleccionada**: la muestra a tamaño real en su posición mientras cambias.
+- **Abrir al iniciar sesión**.
 
 ## Descargar
 
