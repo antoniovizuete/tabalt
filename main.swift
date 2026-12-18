@@ -218,6 +218,10 @@ final class Switcher {
         }
         peek.ignoresMouseEvents = true
         peekImage.imageScaling = .scaleAxesIndependently
+        peekImage.wantsLayer = true
+        peekImage.layer?.borderWidth = 4
+        peekImage.layer?.cornerRadius = 12 // roughly the corner radius of macOS windows
+        peekImage.layer?.masksToBounds = true
         peek.contentView = peekImage
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -448,6 +452,7 @@ final class Switcher {
         let id = w.windowID
         // SCWindow.frame is top-left based on the primary display; Cocoa is bottom-left.
         let top = NSScreen.screens.first?.frame.maxY ?? 0
+        peekImage.layer?.borderColor = NSColor.controlAccentColor.cgColor // read each time: the user may change it
         peek.setFrame(NSRect(x: w.frame.minX, y: top - w.frame.maxY, width: w.frame.width, height: w.frame.height), display: false)
         peekImage.image = thumbs[id]
         if thumbs[id] == nil { peek.orderOut(nil) } else { peek.order(.below, relativeTo: panel.windowNumber) }
