@@ -2,6 +2,7 @@ import Cocoa
 import ApplicationServices
 import ScreenCaptureKit
 import ServiceManagement
+import SwiftUI
 
 // Private but long-stable APIs (AltTab relies on both).
 // Maps an AX window to its CGWindowID.
@@ -146,33 +147,53 @@ final class Tile: NSStackView {
     override func mouseUp(with event: NSEvent) { onClick() }
 }
 
+enum Style: Int { case thumbnails, icons, titles }
+let defaults = UserDefaults.standard
+
+func imageView(_ img: NSImage?, _ w: CGFloat, _ h: CGFloat) -> NSImageView {
+    let v = NSImageView(image: img ?? NSImage())
+    v.imageScaling = .scaleProportionallyUpOrDown
+    v.widthAnchor.constraint(equalToConstant: w).isActive = true
+    v.heightAnchor.constraint(equalToConstant: h).isActive = true
+    return v
+}
+
 final class Switcher {
     var wins: [Win] = []
     var sel = 0
     var tiles: [Tile] = []
     var previews: [CGWindowID: NSImageView] = [:]
     var thumbs: [CGWindowID: NSImage] = [:] // last capture, shown instantly next time while a fresh one loads
+    var scWindows: [CGWindowID: SCWindow] = [:]
     let stack = NSStackView()
     let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    // Full-size capture of the selected window, drawn over its real position, behind the switcher.
+    let peek = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    let peekImage = NSImageView()
     var active: Bool { panel.isVisible }
     var openedAt: NSPoint? // pointer position at open; hover is ignored until it moves, so a cursor resting there doesn't steal the selection
 
     init() {
-        panel.level = .popUpMenu
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let bg = NSVisualEffectView()
-        bg.material = .hudWindow
-        bg.state = .active
-        bg.wantsLayer = true
-        bg.layer?.cornerRadius = 14
+        for p in [panel, peek] {
+            p.level = .popUpMenu
+            p.isOpaque = false
+            p.backgroundColor = .clear
+            p.hasShadow = true
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        }
+        peek.ignoresMouseEvents = true
+        peekImage.imageScaling = .scaleAxesIndependently
+        peek.contentView = peekImage
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
         stack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
         stack.translatesAutoresizingMaskIntoConstraints = false
+        let bg = NSVisualEffectView()
+        bg.material = .hudWindow
+        bg.state = .active
+        bg.wantsLayer = true
+        bg.layer?.cornerRadius = 14
         bg.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: bg.leadingAnchor), stack.trailingAnchor.constraint(equalTo: bg.trailingAnchor),
@@ -181,24 +202,36 @@ final class Switcher {
         panel.contentView = bg
     }
 
+
     func show(_ d: Int) {
         wins = listWindows()
         guard !wins.isEmpty else { return }
         let ids = Set(wins.map(\.id))
         thumbs = thumbs.filter { ids.contains($0.key) }
         mru.removeAll { !ids.contains($0) }
-        build()
+        panel.appearance = [NSAppearance(named: .aqua), NSAppearance(named: .darkAqua)][safe: defaults.integer(forKey: "theme")] ?? nil
+        let style = Style(rawValue: defaults.integer(forKey: "style")) ?? .thumbnails
+        let size = defaults.integer(forKey: "size")
+        if size < 3 { build(style, [0.75, 1, 1.3][size]) }
+        else { // Auto: the largest size that fits the screen
+            let fit = (NSScreen.main?.visibleFrame.size).map { NSSize(width: $0.width * 0.9, height: $0.height * 0.9) } ?? .zero
+            for s in [1.3, 1, 0.75] {
+                build(style, s)
+                let f = stack.fittingSize
+                if f.width <= fit.width && f.height <= fit.height { break }
+            }
+        }
         select(step(0, d, wins.count))
         openedAt = NSEvent.mouseLocation
         panel.center()
         panel.orderFrontRegardless()
-        if UserDefaults.standard.bool(forKey: "thumbnails") { loadThumbs() }
+        loadCaptures(thumbnails: style == .thumbnails)
     }
 
     func move(_ d: Int) { select(step(sel, d, wins.count)) }
-    func cancel() { panel.orderOut(nil) }
+    func cancel() { panel.orderOut(nil); peek.orderOut(nil) }
     func commit() {
-        panel.orderOut(nil)
+        cancel()
         if wins.indices.contains(sel) { focus(wins[sel]) }
     }
 
@@ -207,12 +240,13 @@ final class Switcher {
         for (j, t) in tiles.enumerated() {
             t.layer?.backgroundColor = j == i ? NSColor.selectedContentBackgroundColor.cgColor : nil
         }
+        updatePeek()
     }
 
-    func build() {
+    func build(_ style: Style, _ s: CGFloat) {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         previews = [:]
-        tiles = wins.map(tile)
+        tiles = wins.map { tile($0, style, s) }
         for (i, t) in tiles.enumerated() {
             t.onClick = { [unowned self] in self.select(i); self.commit() }
             t.onHover = { [unowned self] in
@@ -221,8 +255,9 @@ final class Switcher {
                 if self.sel != i { self.select(i) }
             }
         }
-        for start in stride(from: 0, to: tiles.count, by: 5) {
-            let row = NSStackView(views: Array(tiles[start..<min(start + 5, tiles.count)]))
+        let cols = [5, 8, 1][style.rawValue]
+        for start in stride(from: 0, to: tiles.count, by: cols) {
+            let row = NSStackView(views: Array(tiles[start..<min(start + cols, tiles.count)]))
             row.alignment = .top
             row.spacing = 8
             stack.addArrangedSubview(row)
@@ -230,54 +265,87 @@ final class Switcher {
         panel.setContentSize(stack.fittingSize)
     }
 
-    func tile(_ w: Win) -> Tile {
-        let preview = NSImageView(image: thumbs[w.id] ?? w.icon ?? NSImage())
-        preview.imageScaling = .scaleProportionallyUpOrDown
-        preview.widthAnchor.constraint(equalToConstant: 200).isActive = true
-        preview.heightAnchor.constraint(equalToConstant: 125).isActive = true
-        previews[w.id] = preview
-        let icon = NSImageView(image: w.icon ?? NSImage())
-        icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
-        icon.heightAnchor.constraint(equalToConstant: 16).isActive = true
+    func tile(_ w: Win, _ style: Style, _ s: CGFloat) -> Tile {
         let label = NSTextField(labelWithString: w.title)
-        label.font = .systemFont(ofSize: 12)
+        label.font = .systemFont(ofSize: (style == .titles ? 13 : 12) * s)
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let caption = NSStackView(views: [icon, label])
-        caption.spacing = 4
-        let t = Tile(views: [preview, caption])
-        t.orientation = .vertical
-        t.alignment = .leading
-        t.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
-        t.widthAnchor.constraint(equalToConstant: 216).isActive = true
+        let t: Tile
+        switch style {
+        case .thumbnails:
+            let preview = imageView(thumbs[w.id] ?? w.icon, 200 * s, 125 * s)
+            previews[w.id] = preview
+            let caption = NSStackView(views: [imageView(w.icon, 16 * s, 16 * s), label])
+            caption.spacing = 4
+            t = Tile(views: [preview, caption])
+            t.orientation = .vertical
+            t.alignment = .leading
+            t.widthAnchor.constraint(equalToConstant: 216 * s).isActive = true
+        case .icons:
+            label.alignment = .center
+            t = Tile(views: [imageView(w.icon, 96 * s, 96 * s), label])
+            t.orientation = .vertical
+            t.alignment = .centerX
+            t.widthAnchor.constraint(equalToConstant: 112 * s).isActive = true
+        case .titles:
+            t = Tile(views: [imageView(w.icon, 20 * s, 20 * s), label])
+            t.widthAnchor.constraint(equalToConstant: 480 * s).isActive = true
+        }
+        t.edgeInsets = NSEdgeInsets(top: 8 * s, left: 8 * s, bottom: 8 * s, right: 8 * s)
         t.wantsLayer = true
         t.layer?.cornerRadius = 8
         t.setAccessibilityLabel(w.title)
         return t
     }
 
+    func capture(_ w: SCWindow, width: Int) async -> NSImage? {
+        let cfg = SCStreamConfiguration()
+        cfg.width = width
+        cfg.height = max(1, Int(CGFloat(width) * w.frame.height / max(w.frame.width, 1)))
+        cfg.showsCursor = false
+        guard let img = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: w), configuration: cfg) else { return nil }
+        return NSImage(cgImage: img, size: NSSize(width: img.width, height: img.height))
+    }
+
     // First use triggers the Screen Recording prompt; without it captures fail and tiles keep the app icon.
-    func loadThumbs() {
+    func loadCaptures(thumbnails: Bool) {
+        guard thumbnails || defaults.bool(forKey: "preview") else { return }
         let ids = wins.map(\.id)
         Task { @MainActor in
             guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false) else { return }
-            let byID = Dictionary(content.windows.map { ($0.windowID, $0) }, uniquingKeysWith: { a, _ in a })
+            scWindows = Dictionary(content.windows.map { ($0.windowID, $0) }, uniquingKeysWith: { a, _ in a })
+            updatePeek()
+            guard thumbnails else { return }
             for id in ids {
-                guard let w = byID[id] else { continue }
+                guard let w = scWindows[id] else { continue }
                 Task { @MainActor in
-                    let cfg = SCStreamConfiguration()
-                    cfg.width = 400
-                    cfg.height = max(1, Int(400 * w.frame.height / max(w.frame.width, 1)))
-                    cfg.showsCursor = false
-                    guard let img = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: w), configuration: cfg) else { return }
-                    let ns = NSImage(cgImage: img, size: NSSize(width: img.width, height: img.height))
+                    guard let ns = await self.capture(w, width: 400) else { return }
                     self.thumbs[id] = ns
                     self.previews[id]?.image = ns
                 }
             }
         }
     }
+
+    func updatePeek() {
+        guard active, defaults.bool(forKey: "preview"), wins.indices.contains(sel), let w = scWindows[wins[sel].id] else { return peek.orderOut(nil) }
+        let id = w.windowID
+        // SCWindow.frame is top-left based on the primary display; Cocoa is bottom-left.
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        peek.setFrame(NSRect(x: w.frame.minX, y: top - w.frame.maxY, width: w.frame.width, height: w.frame.height), display: false)
+        peekImage.image = thumbs[id]
+        if thumbs[id] == nil { peek.orderOut(nil) } else { peek.order(.below, relativeTo: panel.windowNumber) }
+        Task { @MainActor in
+            let scale = NSScreen.main?.backingScaleFactor ?? 2
+            guard let ns = await self.capture(w, width: Int(w.frame.width * scale)),
+                  self.active, self.wins.indices.contains(self.sel), self.wins[self.sel].id == id else { return }
+            self.peekImage.image = ns
+            self.peek.order(.below, relativeTo: self.panel.windowNumber)
+        }
+    }
 }
+
+extension Array { subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil } }
 
 // MARK: - Updates (GitHub Releases)
 
@@ -393,20 +461,119 @@ final class Updater: NSObject {
 
 let updater = Updater()
 
-final class Menu: NSObject, NSMenuDelegate {
+// Mini mock-up of the switcher in each style, drawn over a gradient "wallpaper".
+struct StyleCard: View {
+    let style: Style
+    let title: String
+    let selected: Bool
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ZStack {
+                LinearGradient(colors: [.orange, .pink, .purple, .blue], startPoint: .topLeading, endPoint: .bottomTrailing)
+                mock.padding(6).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+            }
+            .frame(width: 150, height: 92)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? Color.accentColor : .secondary.opacity(0.3), lineWidth: selected ? 3 : 1))
+            Text(title).fontWeight(selected ? .semibold : .regular)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    @ViewBuilder var mock: some View {
+        switch style {
+        case .thumbnails:
+            HStack(spacing: 4) { ForEach(0..<3, id: \.self) { _ in RoundedRectangle(cornerRadius: 2).fill(.white).frame(width: 30, height: 22) } }
+        case .icons:
+            HStack(spacing: 4) { ForEach([Color.blue, .teal, .yellow], id: \.self) { c in RoundedRectangle(cornerRadius: 5).fill(c.gradient).frame(width: 24, height: 24) } }
+        case .titles:
+            VStack(spacing: 3) { ForEach(0..<3, id: \.self) { _ in HStack(spacing: 3) { Circle().fill(.white).frame(width: 7); Capsule().fill(.white.opacity(0.8)).frame(width: 50, height: 5) } } }
+        }
+    }
+}
+
+struct SettingsView: View {
+    @AppStorage("style") var style = Style.thumbnails.rawValue
+    @AppStorage("size") var size = 1
+    @AppStorage("theme") var theme = 2
+    @AppStorage("preview") var preview = false
+    @State var login = SMAppService.mainApp.status == .enabled
+
+    var body: some View {
+        Form {
+            Section {
+                HStack(spacing: 16) {
+                    ForEach([(Style.thumbnails, "Thumbnails"), (.icons, "App Icons"), (.titles, "Titles")], id: \.0) { s, title in
+                        StyleCard(style: s, title: title, selected: style == s.rawValue).onTapGesture { style = s.rawValue }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                Picker("Size", selection: $size) {
+                    Label("Small", systemImage: "circle.righthalf.filled").tag(0)
+                    Label("Medium", systemImage: "circle.lefthalf.filled").tag(1)
+                    Label("Large", systemImage: "circle.fill").tag(2)
+                    Label("Auto", systemImage: "sparkles").tag(3)
+                }
+                Picker("Theme", selection: $theme) {
+                    Label("Light", systemImage: "sun.max").tag(0)
+                    Label("Dark", systemImage: "moon").tag(1)
+                    Label("System", systemImage: "laptopcomputer").tag(2)
+                }
+                Toggle("Preview selected window", isOn: $preview)
+            } header: {
+                Text("Appearance")
+            }
+            Section {
+                Toggle("Open at login", isOn: $login).onChange(of: login) { _, on in
+                    guard on != (SMAppService.mainApp.status == .enabled) else { return } // also stops the revert below from re-triggering
+                    do { try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() }
+                    catch { NSAlert(error: error).runModal() }
+                    login = SMAppService.mainApp.status == .enabled
+                }
+            } header: {
+                Text("General")
+            }
+        }
+        .formStyle(.grouped)
+        .pickerStyle(.segmented)
+        .frame(width: 560)
+        .fixedSize()
+    }
+}
+
+final class Settings: NSObject {
+    var window: NSWindow?
+
+    @objc func open() {
+        if window == nil {
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
+            w.title = "Tabalt Settings"
+            w.styleMask = [.titled, .closable]
+            w.isReleasedWhenClosed = false
+            w.center()
+            window = w
+        }
+        NSApp.activate()
+        window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+let settings = Settings()
+
+final class Menu: NSObject {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    let thumbs = NSMenuItem(title: "Show thumbnails", action: #selector(toggleThumbs), keyEquivalent: "")
-    let login = NSMenuItem(title: "Open at login", action: #selector(toggleLogin), keyEquivalent: "")
 
     override init() {
         super.init()
         item.button?.title = "⌥⇥"
-        thumbs.target = self
-        login.target = self
         let m = NSMenu()
-        m.delegate = self
-        m.addItem(thumbs)
-        m.addItem(login)
+        let prefs = NSMenuItem(title: "Settings…", action: #selector(Settings.open), keyEquivalent: ",")
+        prefs.target = settings
+        m.addItem(prefs)
         m.addItem(.separator())
         let version = NSMenuItem(title: "Tabalt \(currentVersion)", action: nil, keyEquivalent: "")
         version.isEnabled = false
@@ -417,18 +584,6 @@ final class Menu: NSObject, NSMenuDelegate {
         m.addItem(.separator())
         m.addItem(withTitle: "Quit Tabalt", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = m
-    }
-
-    func menuWillOpen(_ m: NSMenu) {
-        thumbs.state = UserDefaults.standard.bool(forKey: "thumbnails") ? .on : .off
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-    }
-
-    @objc func toggleThumbs() { UserDefaults.standard.set(thumbs.state != .on, forKey: "thumbnails") }
-
-    @objc func toggleLogin() {
-        do { try login.state == .on ? SMAppService.mainApp.unregister() : SMAppService.mainApp.register() }
-        catch { NSAlert(error: error).runModal() }
     }
 }
 
@@ -463,7 +618,9 @@ assert(isNewer("v0.10.0", than: "0.9.9") && isNewer("v1.0.0", than: "0.3.1") && 
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-UserDefaults.standard.register(defaults: ["thumbnails": true])
+// Carry over the old "Show thumbnails" toggle: off meant app icons.
+if defaults.object(forKey: "style") == nil, defaults.object(forKey: "thumbnails") as? Bool == false { defaults.set(Style.icons.rawValue, forKey: "style") }
+defaults.register(defaults: ["style": Style.thumbnails.rawValue, "size": 1, "theme": 2, "preview": false])
 
 // Each build/update has a new ad-hoc signature, so old grants silently stop matching; drop them so macOS asks again cleanly.
 if !AXIsProcessTrusted(), let id = Bundle.main.bundleIdentifier {

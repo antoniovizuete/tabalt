@@ -13,7 +13,13 @@ Tabalt brings Windows-style Alt+Tab to macOS: **⌥⇥ switches between windows*
 | Hover a thumbnail | Select it |
 | Click a thumbnail | Focus that window |
 
-The menu bar item (`⌥⇥`) lets you toggle thumbnails, open Tabalt at login, or quit.
+The menu bar item (`⌥⇥`) opens **Settings…** (⌘,), checks for updates or quits. In Settings you can choose:
+
+- **Style**: thumbnails, app icons or titles.
+- **Size**: small, medium, large or auto (the largest that fits the screen).
+- **Theme**: light, dark or system.
+- **Preview selected window**: shows the selected window full size at its real position while you switch.
+- **Open at login**.
 
 ## Download
 
