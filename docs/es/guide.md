@@ -7,7 +7,7 @@ Tabalt trae el Alt+Tab de Windows a macOS: **⌥⇥ cambia entre ventanas**, no 
 | Atajo | Acción |
 |---|---|
 | ⌥⇥ | Abre el selector / siguiente ventana |
-| ⌥⇧⇥ | Ventana anterior |
+| ⌥⇧⇥, o ⇧ con el selector abierto | Ventana anterior |
 | Soltar ⌥ | Enfoca la ventana seleccionada |
 | Esc | Cancela |
 | Ratón sobre una miniatura | La selecciona |
