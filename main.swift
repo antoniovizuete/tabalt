@@ -2,6 +2,7 @@ import Cocoa
 import ApplicationServices
 import ScreenCaptureKit
 import ServiceManagement
+import SwiftUI
 
 // Private but long-stable APIs (AltTab relies on both).
 // Maps an AX window to its CGWindowID.
@@ -459,84 +460,104 @@ final class Updater: NSObject {
 
 let updater = Updater()
 
+// Mini mock-up of the switcher in each style, drawn over a gradient "wallpaper".
+struct StyleCard: View {
+    let style: Style
+    let title: String
+    let selected: Bool
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ZStack {
+                LinearGradient(colors: [.orange, .pink, .purple, .blue], startPoint: .topLeading, endPoint: .bottomTrailing)
+                mock.padding(6).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+            }
+            .frame(width: 150, height: 92)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? Color.accentColor : .secondary.opacity(0.3), lineWidth: selected ? 3 : 1))
+            Text(title).fontWeight(selected ? .semibold : .regular)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    @ViewBuilder var mock: some View {
+        switch style {
+        case .thumbnails:
+            HStack(spacing: 4) { ForEach(0..<3, id: \.self) { _ in RoundedRectangle(cornerRadius: 2).fill(.white).frame(width: 30, height: 22) } }
+        case .icons:
+            HStack(spacing: 4) { ForEach([Color.blue, .teal, .yellow], id: \.self) { c in RoundedRectangle(cornerRadius: 5).fill(c.gradient).frame(width: 24, height: 24) } }
+        case .titles:
+            VStack(spacing: 3) { ForEach(0..<3, id: \.self) { _ in HStack(spacing: 3) { Circle().fill(.white).frame(width: 7); Capsule().fill(.white.opacity(0.8)).frame(width: 50, height: 5) } } }
+        }
+    }
+}
+
+struct SettingsView: View {
+    @AppStorage("style") var style = Style.thumbnails.rawValue
+    @AppStorage("size") var size = 1
+    @AppStorage("theme") var theme = 2
+    @AppStorage("preview") var preview = false
+    @State var login = SMAppService.mainApp.status == .enabled
+
+    var body: some View {
+        Form {
+            Section {
+                HStack(spacing: 16) {
+                    ForEach([(Style.thumbnails, "Thumbnails"), (.icons, "App Icons"), (.titles, "Titles")], id: \.0) { s, title in
+                        StyleCard(style: s, title: title, selected: style == s.rawValue).onTapGesture { style = s.rawValue }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                Picker("Size", selection: $size) {
+                    Label("Small", systemImage: "circle.righthalf.filled").tag(0)
+                    Label("Medium", systemImage: "circle.lefthalf.filled").tag(1)
+                    Label("Large", systemImage: "circle.fill").tag(2)
+                    Label("Auto", systemImage: "sparkles").tag(3)
+                }
+                Picker("Theme", selection: $theme) {
+                    Label("Light", systemImage: "sun.max").tag(0)
+                    Label("Dark", systemImage: "moon").tag(1)
+                    Label("System", systemImage: "laptopcomputer").tag(2)
+                }
+                Toggle("Preview selected window", isOn: $preview)
+            } header: {
+                Text("Appearance")
+            }
+            Section {
+                Toggle("Open at login", isOn: $login).onChange(of: login) { _, on in
+                    guard on != (SMAppService.mainApp.status == .enabled) else { return } // also stops the revert below from re-triggering
+                    do { try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() }
+                    catch { NSAlert(error: error).runModal() }
+                    login = SMAppService.mainApp.status == .enabled
+                }
+            } header: {
+                Text("General")
+            }
+        }
+        .formStyle(.grouped)
+        .pickerStyle(.segmented)
+        .frame(width: 560)
+        .fixedSize()
+    }
+}
+
 final class Settings: NSObject {
-    var styleButtons: [NSButton] = []
-    let preview = NSSwitch()
-    let login = NSSwitch()
-    lazy var window: NSWindow = make()
+    var window: NSWindow?
 
     @objc func open() {
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        if window == nil {
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
+            w.title = "Tabalt Settings"
+            w.styleMask = [.titled, .closable]
+            w.isReleasedWhenClosed = false
+            w.center()
+            window = w
+        }
         NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
-    }
-
-    func make() -> NSWindow {
-        styleButtons = [("Thumbnails", "rectangle.grid.3x2"), ("App Icons", "square.grid.3x1.below.line.grid.1x2"), ("Titles", "list.bullet.rectangle")]
-            .enumerated().map { i, item in
-                let img = NSImage(systemSymbolName: item.1, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 36, weight: .light))
-                let b = NSButton(title: item.0, image: img ?? NSImage(), target: self, action: #selector(setStyle))
-                b.imagePosition = .imageAbove
-                b.setButtonType(.pushOnPushOff)
-                b.bezelStyle = .smallSquare
-                b.tag = i
-                b.widthAnchor.constraint(equalToConstant: 150).isActive = true
-                b.heightAnchor.constraint(equalToConstant: 100).isActive = true
-                return b
-            }
-        refreshStyle()
-        let cards = NSStackView(views: styleButtons)
-        cards.spacing = 12
-        preview.state = defaults.bool(forKey: "preview") ? .on : .off
-        preview.target = self
-        preview.action = #selector(togglePreview)
-        login.target = self
-        login.action = #selector(toggleLogin)
-        let grid = NSGridView(views: [
-            [label("Style"), cards],
-            [label("Size"), segmented([("Small", "circle.righthalf.filled"), ("Medium", "circle.lefthalf.filled"), ("Large", "circle.fill"), ("Auto", "sparkles")], key: "size")],
-            [label("Theme"), segmented([("Light", "sun.max"), ("Dark", "moon"), ("System", "laptopcomputer")], key: "theme")],
-            [label("Preview selected window"), preview],
-            [label("Open at login"), login],
-        ])
-        grid.rowSpacing = 16
-        grid.columnSpacing = 32
-        grid.yPlacement = .center
-        grid.column(at: 1).xPlacement = .trailing
-        grid.translatesAutoresizingMaskIntoConstraints = false
-        let content = NSView()
-        content.addSubview(grid)
-        NSLayoutConstraint.activate([
-            grid.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24), grid.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            grid.topAnchor.constraint(equalTo: content.topAnchor, constant: 24), grid.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -24),
-        ])
-        let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        w.title = "Tabalt Settings"
-        w.contentView = content
-        w.isReleasedWhenClosed = false
-        w.center()
-        return w
-    }
-
-    func label(_ s: String) -> NSTextField { NSTextField(labelWithString: s) }
-
-    func segmented(_ items: [(String, String)], key: String) -> NSSegmentedControl {
-        let c = NSSegmentedControl(labels: items.map(\.0), trackingMode: .selectOne, target: self, action: #selector(setSegment))
-        for (i, item) in items.enumerated() { c.setImage(NSImage(systemSymbolName: item.1, accessibilityDescription: nil), forSegment: i) }
-        c.selectedSegment = defaults.integer(forKey: key)
-        c.identifier = NSUserInterfaceItemIdentifier(key)
-        return c
-    }
-
-    func refreshStyle() { for b in styleButtons { b.state = b.tag == defaults.integer(forKey: "style") ? .on : .off } }
-
-    @objc func setStyle(_ b: NSButton) { defaults.set(b.tag, forKey: "style"); refreshStyle() }
-    @objc func setSegment(_ c: NSSegmentedControl) { defaults.set(c.selectedSegment, forKey: c.identifier!.rawValue) }
-    @objc func togglePreview() { defaults.set(preview.state == .on, forKey: "preview") }
-    @objc func toggleLogin() {
-        do { try login.state == .on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() }
-        catch { NSAlert(error: error).runModal() }
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        window?.makeKeyAndOrderFront(nil)
     }
 }
 
