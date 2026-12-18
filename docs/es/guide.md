@@ -12,10 +12,11 @@ Tabalt trae el Alt+Tab de Windows a macOS: **⌥⇥ cambia entre ventanas**, no 
 | Esc | Cancela |
 | Ratón sobre una miniatura | La selecciona |
 | Clic en una miniatura | Enfoca esa ventana |
+| Ratón sobre una miniatura, clic en 🔴 🟡 🟢 | Cierra, minimiza o pone a pantalla completa esa ventana |
 
 El elemento de la barra de menús (`⌥⇥`) abre **Settings…** (⌘,), busca actualizaciones o sale. En los ajustes puedes elegir:
 
-- **Estilo**: miniaturas, iconos de app o títulos.
+- **Estilo**: miniaturas, iconos de app o títulos. Con miniaturas, **Customize…** permite ocultar el icono, el título, los iconos de estado (minimizada, app oculta, número de Space) o los controles de ventana; ocultar las ventanas minimizadas, las de apps ocultas o las de otros Spaces; y elegir cuántas miniaturas van por fila.
 - **Tamaño**: pequeño, mediano, grande o automático (el mayor que cabe en pantalla).
 - **Tema**: claro, oscuro o el del sistema.
 - **Previsualizar la ventana seleccionada**: la muestra a tamaño real en su posición mientras cambias.
