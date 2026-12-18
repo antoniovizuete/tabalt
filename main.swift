@@ -205,7 +205,7 @@ final class Switcher {
 
     func show(_ d: Int) {
         wins = listWindows()
-        guard !wins.isEmpty else { return }
+        guard !wins.isEmpty else { tapState.open = false; return }
         let ids = Set(wins.map(\.id))
         thumbs = thumbs.filter { ids.contains($0.key) }
         mru.removeAll { !ids.contains($0) }
@@ -248,7 +248,7 @@ final class Switcher {
         previews = [:]
         tiles = wins.map { tile($0, style, s) }
         for (i, t) in tiles.enumerated() {
-            t.onClick = { [unowned self] in self.select(i); self.commit() }
+            t.onClick = { [unowned self] in tapState.open = false; self.select(i); self.commit() }
             t.onHover = { [unowned self] in
                 if let p = self.openedAt, p == NSEvent.mouseLocation { return }
                 self.openedAt = nil
@@ -590,6 +590,21 @@ final class Menu: NSObject {
 let switcher = Switcher()
 var tap: CFMachPort?
 
+// Switcher state as seen by the tap thread; the tap must decide without waiting for the main thread.
+final class TapState {
+    private let lock = NSLock()
+    private var _open = false
+    var open: Bool {
+        get { lock.withLock { _open } }
+        set { lock.withLock { _open = newValue } }
+    }
+}
+let tapState = TapState()
+
+func onMain(_ f: @escaping () -> Void) { DispatchQueue.main.async(execute: f) }
+
+// Runs on its own thread and only decides: every key press in the system waits for this callback,
+// so the real work (listing windows, AX calls that can hang on a frozen app) goes to the main thread.
 let callback: CGEventTapCallBack = { _, type, event, _ in
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
         if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
@@ -597,19 +612,26 @@ let callback: CGEventTapCallBack = { _, type, event, _ in
     }
     let flags = event.flags
     if type == .flagsChanged {
-        if switcher.active && !flags.contains(.maskAlternate) { switcher.commit() } // Option released
+        if tapState.open && !flags.contains(.maskAlternate) { // Option released
+            tapState.open = false
+            onMain { switcher.commit() }
+        }
         // Shift pressed (keycodes 56/60, flag set = down) steps back without needing Tab.
-        else if switcher.active && flags.contains(.maskShift) && [56, 60].contains(event.getIntegerValueField(.keyboardEventKeycode)) { switcher.move(-1) }
+        else if tapState.open && flags.contains(.maskShift) && [56, 60].contains(event.getIntegerValueField(.keyboardEventKeycode)) { onMain { switcher.move(-1) } }
         return Unmanaged.passUnretained(event)
     }
     let key = event.getIntegerValueField(.keyboardEventKeycode)
     let optOnly = flags.contains(.maskAlternate) && !flags.contains(.maskCommand) && !flags.contains(.maskControl)
     if key == 48 && optOnly { // Tab
         let d = flags.contains(.maskShift) ? -1 : 1
-        switcher.active ? switcher.move(d) : switcher.show(d)
+        if tapState.open { onMain { switcher.move(d) } } else { tapState.open = true; onMain { switcher.show(d) } }
         return nil
     }
-    if switcher.active && key == 53 { switcher.cancel(); return nil } // Esc
+    if tapState.open && key == 53 { // Esc
+        tapState.open = false
+        onMain { switcher.cancel() }
+        return nil
+    }
     return Unmanaged.passUnretained(event)
 }
 
@@ -637,8 +659,15 @@ guard trusted, let tap else {
     alert.runModal()
     exit(1)
 }
-CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
-CGEvent.tapEnable(tap: tap, enable: true)
+// A frozen app would otherwise block each AX call for the 6 s default.
+AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1)
+let tapThread = Thread {
+    CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
+    CGEvent.tapEnable(tap: tap, enable: true)
+    CFRunLoopRun()
+}
+tapThread.qualityOfService = .userInteractive
+tapThread.start()
 
 mru = listWindows().map(\.id) // also warms the AX cache so the first ⌥⇥ doesn't pay for the other-Spaces scan
 trackFocus()
