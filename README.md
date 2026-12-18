@@ -16,10 +16,11 @@ Windows-style Alt+Tab for macOS: **⌥⇥ switches between windows**, not betwee
 | Esc | Cancel |
 | Hover a thumbnail | Select it |
 | Click a thumbnail | Focus that window |
+| Hover a thumbnail, click 🔴 🟡 🟢 | Close, minimize or full-screen that window |
 
 Includes minimized windows, windows of hidden apps and windows on other Spaces, each with a thumbnail.
 
-Menu bar item (`⌥⇥`): **Settings…** (⌘,), check for updates, quit. Settings: style (thumbnails, app icons or titles), size (small, medium, large or auto), theme (light, dark or system), preview the selected window at its real position, and open at login.
+Menu bar item (`⌥⇥`): **Settings…** (⌘,), check for updates, quit. Settings: style (thumbnails, app icons or titles, with per-style options for thumbnails), size (small, medium, large or auto), theme (light, dark or system), preview the selected window at its real position, and open at login.
 
 ## Download
 
