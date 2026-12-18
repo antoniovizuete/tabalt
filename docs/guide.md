@@ -12,10 +12,11 @@ Tabalt brings Windows-style Alt+Tab to macOS: **⌥⇥ switches between windows*
 | Esc | Cancel |
 | Hover a thumbnail | Select it |
 | Click a thumbnail | Focus that window |
+| Hover a thumbnail, click 🔴 🟡 🟢 | Close, minimize or full-screen that window |
 
 The menu bar item (`⌥⇥`) opens **Settings…** (⌘,), checks for updates or quits. In Settings you can choose:
 
-- **Style**: thumbnails, app icons or titles.
+- **Style**: thumbnails, app icons or titles. With thumbnails, **Customize…** lets you hide the app icon, the title, the status icons (minimized, hidden app, Space number) or the window controls; hide minimized windows, windows of hidden apps or windows on other Spaces; and set how many thumbnails go in a row.
 - **Size**: small, medium, large or auto (the largest that fits the screen).
 - **Theme**: light, dark or system.
 - **Preview selected window**: shows the selected window full size at its real position while you switch.

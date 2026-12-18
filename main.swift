@@ -12,7 +12,30 @@ func _AXUIElementGetWindow(_ el: AXUIElement, _ id: UnsafeMutablePointer<CGWindo
 @_silgen_name("_AXUIElementCreateWithRemoteToken")
 func _AXUIElementCreateWithRemoteToken(_ data: CFData) -> Unmanaged<AXUIElement>?
 
-struct Win { let id: CGWindowID; let pid: pid_t; let ax: AXUIElement; let title: String; let icon: NSImage? }
+// Space numbers for the status badge.
+@_silgen_name("CGSMainConnectionID") func CGSMainConnectionID() -> Int32
+@_silgen_name("CGSCopyManagedDisplaySpaces") func CGSCopyManagedDisplaySpaces(_ cid: Int32) -> Unmanaged<CFArray>
+@_silgen_name("CGSCopySpacesForWindows") func CGSCopySpacesForWindows(_ cid: Int32, _ mask: Int32, _ wids: CFArray) -> Unmanaged<CFArray>
+
+struct Win {
+    let id: CGWindowID; let pid: pid_t; let ax: AXUIElement; let title: String; let icon: NSImage?
+    var minimized = false, hidden = false
+    var space: Int? = nil // 1-based Space number, only when the window is on a Space not currently shown
+}
+
+// Returns a lookup from window id to the number of its Space, nil when that Space is on screen.
+func otherSpaceLookup() -> (CGWindowID) -> Int? {
+    let cid = CGSMainConnectionID()
+    var number: [Int: Int] = [:], current: Set<Int> = []
+    for d in CGSCopyManagedDisplaySpaces(cid).takeRetainedValue() as? [[String: Any]] ?? [] {
+        if let c = (d["Current Space"] as? [String: Any])?["ManagedSpaceID"] as? Int { current.insert(c) }
+        for s in d["Spaces"] as? [[String: Any]] ?? [] { if let id = s["ManagedSpaceID"] as? Int { number[id] = number.count + 1 } }
+    }
+    return { wid in
+        guard let s = (CGSCopySpacesForWindows(cid, 7, [wid] as CFArray).takeRetainedValue() as? [Int])?.first, !current.contains(s) else { return nil }
+        return number[s]
+    }
+}
 
 func step(_ i: Int, _ d: Int, _ n: Int) -> Int { ((i + d) % n + n) % n }
 
@@ -107,11 +130,16 @@ func listWindows() -> [Win] {
     }
     let missing = Dictionary(grouping: cand.filter { axCache[$0.0] == nil }, by: { $0.1.processIdentifier })
     for (pid, c) in missing { resolveAX(pid: pid, missing: Set(c.map { $0.0 })) }
+    let spaceOf = otherSpaceLookup()
     return mruSorted(cand.compactMap { wid, app in
         guard let ax = axCache[wid],
               [kAXStandardWindowSubrole, kAXDialogSubrole].contains(axString(ax, kAXSubroleAttribute) ?? "") else { return nil }
         let title = axString(ax, kAXTitleAttribute).flatMap { $0.isEmpty ? nil : $0 } ?? app.localizedName ?? "?"
-        return Win(id: wid, pid: app.processIdentifier, ax: ax, title: title, icon: app.icon)
+        var ref: CFTypeRef?
+        AXUIElementCopyAttributeValue(ax, kAXMinimizedAttribute as CFString, &ref)
+        let minimized = ref as? Bool ?? false
+        return Win(id: wid, pid: app.processIdentifier, ax: ax, title: title, icon: app.icon,
+                   minimized: minimized, hidden: app.isHidden, space: minimized || app.isHidden ? nil : spaceOf(wid))
     })
 }
 
@@ -139,12 +167,19 @@ final class Tile: NSStackView {
         // activeAlways: the panel is never key, so the default (activeInKeyWindow) would never fire.
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
     }
-    override func mouseEntered(with event: NSEvent) { onHover() }
+    var controls: NSView? // close/minimize/full-screen dots, shown on hover
+    var actions: [(NSView, () -> Void)] = []
+    override func mouseEntered(with event: NSEvent) { controls?.isHidden = false; onHover() }
+    override func mouseExited(with event: NSEvent) { controls?.isHidden = true }
     override func mouseMoved(with event: NSEvent) { onHover() }
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}
-    override func mouseUp(with event: NSEvent) { onClick() }
+    override func mouseUp(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        if controls?.isHidden == false, let hit = actions.first(where: { $0.0.convert($0.0.bounds, to: self).insetBy(dx: -2, dy: -2).contains(p) }) { return hit.1() }
+        onClick()
+    }
 }
 
 enum Style: Int { case thumbnails, icons, titles }
@@ -203,14 +238,30 @@ final class Switcher {
     }
 
 
+    var style = Style.thumbnails
+
     func show(_ d: Int) {
-        wins = listWindows()
+        reload()
         guard !wins.isEmpty else { return }
-        let ids = Set(wins.map(\.id))
+        select(step(0, d, wins.count))
+        openedAt = NSEvent.mouseLocation
+        panel.orderFrontRegardless()
+        loadCaptures(thumbnails: style == .thumbnails)
+    }
+
+    // Re-lists windows and rebuilds the tiles (on open, and after a window control changed the list).
+    func reload() {
+        let all = listWindows()
+        let ids = Set(all.map(\.id))
         thumbs = thumbs.filter { ids.contains($0.key) }
         mru.removeAll { !ids.contains($0) }
+        style = Style(rawValue: defaults.integer(forKey: "style")) ?? .thumbnails
+        wins = style != .thumbnails ? all : all.filter {
+            !($0.minimized && defaults.bool(forKey: "thumbHideMinimized")) && !($0.hidden && defaults.bool(forKey: "thumbHideHidden"))
+                && !($0.space != nil && defaults.bool(forKey: "thumbHideSpaces"))
+        }
+        guard !wins.isEmpty else { return }
         panel.appearance = [NSAppearance(named: .aqua), NSAppearance(named: .darkAqua)][safe: defaults.integer(forKey: "theme")] ?? nil
-        let style = Style(rawValue: defaults.integer(forKey: "style")) ?? .thumbnails
         let size = defaults.integer(forKey: "size")
         if size < 3 { build(style, [0.75, 1, 1.3][size]) }
         else { // Auto: the largest size that fits the screen
@@ -221,11 +272,35 @@ final class Switcher {
                 if f.width <= fit.width && f.height <= fit.height { break }
             }
         }
-        select(step(0, d, wins.count))
-        openedAt = NSEvent.mouseLocation
         panel.center()
-        panel.orderFrontRegardless()
-        loadCaptures(thumbnails: style == .thumbnails)
+    }
+
+    func close(_ w: Win) {
+        var ref: CFTypeRef?
+        if AXUIElementCopyAttributeValue(w.ax, kAXCloseButtonAttribute as CFString, &ref) == .success, let ref, CFGetTypeID(ref) == AXUIElementGetTypeID() {
+            AXUIElementPerformAction(ref as! AXUIElement, kAXPressAction as CFString)
+        }
+        refreshSoon()
+    }
+    func minimize(_ w: Win) {
+        AXUIElementSetAttributeValue(w.ax, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+        refreshSoon()
+    }
+    func fullScreen(_ w: Win) {
+        cancel()
+        focus(w)
+        AXUIElementSetAttributeValue(w.ax, "AXFullScreen" as CFString, kCFBooleanTrue)
+    }
+    // Give the app a moment to apply the change, then redraw keeping the selection position.
+    func refreshSoon() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [self] in
+            guard active else { return }
+            let keep = sel
+            reload()
+            if wins.isEmpty { return cancel() }
+            select(min(keep, wins.count - 1))
+            loadCaptures(thumbnails: style == .thumbnails)
+        }
     }
 
     func move(_ d: Int) { select(step(sel, d, wins.count)) }
@@ -255,7 +330,7 @@ final class Switcher {
                 if self.sel != i { self.select(i) }
             }
         }
-        let cols = [5, 8, 1][style.rawValue]
+        let cols = [max(1, defaults.integer(forKey: "thumbColumns")), 8, 1][style.rawValue]
         for start in stride(from: 0, to: tiles.count, by: cols) {
             let row = NSStackView(views: Array(tiles[start..<min(start + cols, tiles.count)]))
             row.alignment = .top
@@ -275,12 +350,23 @@ final class Switcher {
         case .thumbnails:
             let preview = imageView(thumbs[w.id] ?? w.icon, 200 * s, 125 * s)
             previews[w.id] = preview
-            let caption = NSStackView(views: [imageView(w.icon, 16 * s, 16 * s), label])
+            var parts: [NSView] = []
+            if !defaults.bool(forKey: "thumbHideIcon") { parts.append(imageView(w.icon, 16 * s, 16 * s)) }
+            if !defaults.bool(forKey: "thumbHideTitle") { parts.append(label) }
+            if !defaults.bool(forKey: "thumbHideStatus"), let symbol = w.minimized ? "minus.circle" : w.hidden ? "eye.slash.circle" : w.space.map({ "\($0).circle" }) {
+                let v = imageView(NSImage(systemSymbolName: symbol, accessibilityDescription: w.minimized ? "Minimized" : w.hidden ? "Hidden" : "Space \(w.space ?? 0)"), 14 * s, 14 * s)
+                v.contentTintColor = .secondaryLabelColor
+                if !parts.isEmpty { parts.append(NSView()) } // spacer pushes the badge to the trailing edge
+                parts.append(v)
+            }
+            let caption = NSStackView(views: parts)
             caption.spacing = 4
-            t = Tile(views: [preview, caption])
+            t = Tile(views: parts.isEmpty ? [preview] : [preview, caption])
+            if !parts.isEmpty { caption.widthAnchor.constraint(equalToConstant: 200 * s).isActive = true }
             t.orientation = .vertical
             t.alignment = .leading
             t.widthAnchor.constraint(equalToConstant: 216 * s).isActive = true
+            if !defaults.bool(forKey: "thumbHideControls") { addControls(t, on: preview, w, s) }
         case .icons:
             label.alignment = .center
             t = Tile(views: [imageView(w.icon, 96 * s, 96 * s), label])
@@ -296,6 +382,30 @@ final class Switcher {
         t.layer?.cornerRadius = 8
         t.setAccessibilityLabel(w.title)
         return t
+    }
+
+    // Red/yellow/green dots over the thumbnail's top-left corner: close, minimize, full screen.
+    func addControls(_ t: Tile, on preview: NSView, _ w: Win, _ s: CGFloat) {
+        let d = 12 * s, gap = 6 * s
+        let bar = NSView(frame: NSRect(x: 6 * s, y: 125 * s - d - 6 * s, width: 3 * d + 2 * gap, height: d))
+        bar.autoresizingMask = [.maxXMargin, .minYMargin]
+        bar.isHidden = true
+        let items: [(NSColor, String, () -> Void)] = [
+            (.systemRed, "Close", { [unowned self] in self.close(w) }),
+            (.systemYellow, "Minimize", { [unowned self] in self.minimize(w) }),
+            (.systemGreen, "Full Screen", { [unowned self] in self.fullScreen(w) }),
+        ]
+        for (i, item) in items.enumerated() {
+            let dot = NSView(frame: NSRect(x: CGFloat(i) * (d + gap), y: 0, width: d, height: d))
+            dot.wantsLayer = true
+            dot.layer?.backgroundColor = item.0.cgColor
+            dot.layer?.cornerRadius = d / 2
+            dot.setAccessibilityLabel(item.1)
+            bar.addSubview(dot)
+            t.actions.append((dot, item.2))
+        }
+        preview.addSubview(bar)
+        t.controls = bar
     }
 
     func capture(_ w: SCWindow, width: Int) async -> NSImage? {
@@ -496,7 +606,91 @@ struct StyleCard: View {
     }
 }
 
+// Options for the Thumbnails style, in a sheet like System Settings' "Customize…" panes.
+struct ThumbnailOptions: View {
+    @Environment(\.dismiss) var dismiss
+    @State var tab = 0
+    @AppStorage("thumbHideIcon") var hideIcon = false
+    @AppStorage("thumbHideTitle") var hideTitle = false
+    @AppStorage("thumbHideStatus") var hideStatus = false
+    @AppStorage("thumbHideControls") var hideControls = false
+    @AppStorage("thumbHideMinimized") var hideMinimized = false
+    @AppStorage("thumbHideHidden") var hideHidden = false
+    @AppStorage("thumbHideSpaces") var hideSpaces = false
+    @AppStorage("thumbColumns") var columns = 5
+
+    var body: some View {
+        VStack(spacing: 0) {
+            preview.padding([.horizontal, .top], 20)
+            Picker("", selection: $tab) { Text("Show & Hide").tag(0); Text("Advanced").tag(1) }
+                .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 20).padding(.top, 16)
+            Form {
+                if tab == 0 {
+                    Section {
+                        Toggle("Hide app icon", isOn: $hideIcon)
+                        Toggle("Hide window title", isOn: $hideTitle)
+                        Toggle(isOn: $hideStatus) {
+                            Text("Hide status icons")
+                            Text("Minimized windows, windows of hidden apps and the Space number of windows on other Spaces.")
+                        }
+                        Toggle("Hide window controls on mouse hover", isOn: $hideControls)
+                    }
+                    Section("Windows") {
+                        Toggle("Hide minimized windows", isOn: $hideMinimized)
+                        Toggle("Hide windows of hidden apps", isOn: $hideHidden)
+                        Toggle("Hide windows on other Spaces", isOn: $hideSpaces)
+                    }
+                } else {
+                    Section {
+                        Stepper("Thumbnails per row: \(columns)", value: $columns, in: 1...10)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .frame(height: 330)
+            Divider()
+            HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }.padding(16)
+        }
+        .frame(width: 520)
+    }
+
+    // Live mock-up that follows the toggles above.
+    var preview: some View {
+        ZStack {
+            LinearGradient(colors: [.orange, .pink, .purple, .blue], startPoint: .topLeading, endPoint: .bottomTrailing)
+            HStack(spacing: 8) {
+                ForEach(["Documents", "Downloads", "Music"], id: \.self) { name in
+                    VStack(alignment: .leading, spacing: 4) {
+                        ZStack(alignment: .topLeading) {
+                            RoundedRectangle(cornerRadius: 3).fill(.white).frame(width: 120, height: 72)
+                            if !hideControls && name == "Documents" {
+                                HStack(spacing: 4) { ForEach([Color.red, .yellow, .green], id: \.self) { Circle().fill($0).frame(width: 8) } }.padding(5)
+                            }
+                        }
+                        HStack(spacing: 4) {
+                            if !hideIcon { Image(systemName: "folder.fill").foregroundStyle(.blue) }
+                            if !hideTitle { Text(name).lineLimit(1) }
+                            Spacer(minLength: 0)
+                            if !hideStatus && name == "Music" { Image(systemName: "2.circle").foregroundStyle(.secondary) }
+                        }
+                        .font(.caption)
+                        .frame(width: 120)
+                    }
+                    .padding(6)
+                    .background(name == "Documents" ? Color.accentColor.opacity(0.8) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                }
+            }
+            .padding(10)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+        }
+        .frame(height: 200)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .accessibilityHidden(true)
+    }
+}
+
 struct SettingsView: View {
+    @State var customizing = false
     @AppStorage("style") var style = Style.thumbnails.rawValue
     @AppStorage("size") var size = 1
     @AppStorage("theme") var theme = 2
@@ -512,6 +706,9 @@ struct SettingsView: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
+                if style == Style.thumbnails.rawValue {
+                    LabeledContent("Thumbnails") { Button("Customize…") { customizing = true } }
+                }
                 Picker("Size", selection: $size) {
                     Label("Small", systemImage: "circle.righthalf.filled").tag(0)
                     Label("Medium", systemImage: "circle.lefthalf.filled").tag(1)
@@ -540,6 +737,7 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .pickerStyle(.segmented)
+        .sheet(isPresented: $customizing) { ThumbnailOptions() }
         .frame(width: 560)
         .fixedSize()
     }
@@ -620,7 +818,7 @@ let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 // Carry over the old "Show thumbnails" toggle: off meant app icons.
 if defaults.object(forKey: "style") == nil, defaults.object(forKey: "thumbnails") as? Bool == false { defaults.set(Style.icons.rawValue, forKey: "style") }
-defaults.register(defaults: ["style": Style.thumbnails.rawValue, "size": 1, "theme": 2, "preview": false])
+defaults.register(defaults: ["style": Style.thumbnails.rawValue, "thumbColumns": 5, "size": 1, "theme": 2, "preview": false])
 
 // Each build/update has a new ad-hoc signature, so old grants silently stop matching; drop them so macOS asks again cleanly.
 if !AXIsProcessTrusted(), let id = Bundle.main.bundleIdentifier {
