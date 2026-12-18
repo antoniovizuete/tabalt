@@ -167,7 +167,6 @@ final class Switcher {
     var scWindows: [CGWindowID: SCWindow] = [:]
     let stack = NSStackView()
     let content = NSView() // holds the stack; re-parented into whichever background is active
-    var highlight: NSView? // glass selection, only with Liquid Glass
     let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     // Full-size capture of the selected window, drawn over its real position, behind the switcher.
     let peek = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -201,18 +200,9 @@ final class Switcher {
     // Liquid Glass on macOS 26+ when enabled, otherwise the classic HUD blur.
     func applyBackground() {
         content.removeFromSuperview()
-        highlight?.removeFromSuperview()
-        highlight = nil
         if defaults.bool(forKey: "glass"), #available(macOS 26, *) {
             let g = NSGlassEffectView()
             g.cornerRadius = 14
-            g.style = .clear // .regular looks like the old blur over dark backgrounds
-            // Selection is an accent-tinted glass piece behind the selected tile instead of a flat fill.
-            let h = NSGlassEffectView()
-            h.cornerRadius = 8
-            h.tintColor = .controlAccentColor.withAlphaComponent(0.6)
-            content.addSubview(h, positioned: .below, relativeTo: stack)
-            highlight = h
             g.contentView = content
             panel.contentView = g
         } else {
@@ -264,11 +254,7 @@ final class Switcher {
     func select(_ i: Int) {
         sel = i
         for (j, t) in tiles.enumerated() {
-            t.layer?.backgroundColor = j == i && highlight == nil ? NSColor.selectedContentBackgroundColor.cgColor : nil
-        }
-        if let h = highlight, tiles.indices.contains(i) {
-            content.layoutSubtreeIfNeeded()
-            h.frame = tiles[i].convert(tiles[i].bounds, to: content)
+            t.layer?.backgroundColor = j == i ? NSColor.selectedContentBackgroundColor.cgColor : nil
         }
         updatePeek()
     }
