@@ -166,6 +166,8 @@ final class Switcher {
     var thumbs: [CGWindowID: NSImage] = [:] // last capture, shown instantly next time while a fresh one loads
     var scWindows: [CGWindowID: SCWindow] = [:]
     let stack = NSStackView()
+    let content = NSView() // holds the stack; re-parented into whichever background is active
+    var highlight: NSView? // glass selection, only with Liquid Glass
     let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     // Full-size capture of the selected window, drawn over its real position, behind the switcher.
     let peek = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -184,22 +186,46 @@ final class Switcher {
         peek.ignoresMouseEvents = true
         peekImage.imageScaling = .scaleAxesIndependently
         peek.contentView = peekImage
-        let bg = NSVisualEffectView()
-        bg.material = .hudWindow
-        bg.state = .active
-        bg.wantsLayer = true
-        bg.layer?.cornerRadius = 14
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
         stack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        bg.addSubview(stack)
+        content.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: bg.leadingAnchor), stack.trailingAnchor.constraint(equalTo: bg.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: bg.topAnchor), stack.bottomAnchor.constraint(equalTo: bg.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor), stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: content.topAnchor), stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
-        panel.contentView = bg
+    }
+
+    // Liquid Glass on macOS 26+ when enabled, otherwise the classic HUD blur.
+    func applyBackground() {
+        content.removeFromSuperview()
+        highlight?.removeFromSuperview()
+        highlight = nil
+        if defaults.bool(forKey: "glass"), #available(macOS 26, *) {
+            let g = NSGlassEffectView()
+            g.cornerRadius = 14
+            g.style = .clear // .regular looks like the old blur over dark backgrounds
+            // Selection is an accent-tinted glass piece behind the selected tile instead of a flat fill.
+            let h = NSGlassEffectView()
+            h.cornerRadius = 8
+            h.tintColor = .controlAccentColor.withAlphaComponent(0.6)
+            content.addSubview(h, positioned: .below, relativeTo: stack)
+            highlight = h
+            g.contentView = content
+            panel.contentView = g
+        } else {
+            let bg = NSVisualEffectView()
+            bg.material = .hudWindow
+            bg.state = .active
+            bg.wantsLayer = true
+            bg.layer?.cornerRadius = 14
+            content.frame = bg.bounds
+            content.autoresizingMask = [.width, .height]
+            bg.addSubview(content)
+            panel.contentView = bg
+        }
     }
 
     func show(_ d: Int) {
@@ -209,6 +235,7 @@ final class Switcher {
         thumbs = thumbs.filter { ids.contains($0.key) }
         mru.removeAll { !ids.contains($0) }
         panel.appearance = [NSAppearance(named: .aqua), NSAppearance(named: .darkAqua)][safe: defaults.integer(forKey: "theme")] ?? nil
+        applyBackground()
         let style = Style(rawValue: defaults.integer(forKey: "style")) ?? .thumbnails
         let size = defaults.integer(forKey: "size")
         if size < 3 { build(style, [0.75, 1, 1.3][size]) }
@@ -237,7 +264,11 @@ final class Switcher {
     func select(_ i: Int) {
         sel = i
         for (j, t) in tiles.enumerated() {
-            t.layer?.backgroundColor = j == i ? NSColor.selectedContentBackgroundColor.cgColor : nil
+            t.layer?.backgroundColor = j == i && highlight == nil ? NSColor.selectedContentBackgroundColor.cgColor : nil
+        }
+        if let h = highlight, tiles.indices.contains(i) {
+            content.layoutSubtreeIfNeeded()
+            h.frame = tiles[i].convert(tiles[i].bounds, to: content)
         }
         updatePeek()
     }
@@ -495,11 +526,14 @@ struct StyleCard: View {
     }
 }
 
+let glassAvailable: Bool = { if #available(macOS 26, *) { true } else { false } }()
+
 struct SettingsView: View {
     @AppStorage("style") var style = Style.thumbnails.rawValue
     @AppStorage("size") var size = 1
     @AppStorage("theme") var theme = 2
     @AppStorage("preview") var preview = false
+    @AppStorage("glass") var glass = true
     @State var login = SMAppService.mainApp.status == .enabled
 
     var body: some View {
@@ -522,6 +556,7 @@ struct SettingsView: View {
                     Label("Dark", systemImage: "moon").tag(1)
                     Label("System", systemImage: "laptopcomputer").tag(2)
                 }
+                Toggle("Liquid Glass", isOn: $glass).disabled(!glassAvailable)
                 Toggle("Preview selected window", isOn: $preview)
             } header: {
                 Text("Appearance")
@@ -619,7 +654,7 @@ let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 // Carry over the old "Show thumbnails" toggle: off meant app icons.
 if defaults.object(forKey: "style") == nil, defaults.object(forKey: "thumbnails") as? Bool == false { defaults.set(Style.icons.rawValue, forKey: "style") }
-defaults.register(defaults: ["style": Style.thumbnails.rawValue, "size": 1, "theme": 2, "preview": false])
+defaults.register(defaults: ["style": Style.thumbnails.rawValue, "size": 1, "theme": 2, "preview": false, "glass": true])
 
 // Each build/update has a new ad-hoc signature, so old grants silently stop matching; drop them so macOS asks again cleanly.
 if !AXIsProcessTrusted(), let id = Bundle.main.bundleIdentifier {

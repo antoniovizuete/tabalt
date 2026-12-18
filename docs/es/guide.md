@@ -18,6 +18,7 @@ El elemento de la barra de menús (`⌥⇥`) abre **Settings…** (⌘,), busca 
 - **Estilo**: miniaturas, iconos de app o títulos.
 - **Tamaño**: pequeño, mediano, grande o automático (el mayor que cabe en pantalla).
 - **Tema**: claro, oscuro o el del sistema.
+- **Liquid Glass**: fondo de cristal en macOS 26+ (activado por defecto); desactivado usa el desenfoque clásico.
 - **Previsualizar la ventana seleccionada**: la muestra a tamaño real en su posición mientras cambias.
 - **Abrir al iniciar sesión**.
 
