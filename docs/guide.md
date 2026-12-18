@@ -18,7 +18,6 @@ The menu bar item (`⌥⇥`) opens **Settings…** (⌘,), checks for updates or
 - **Style**: thumbnails, app icons or titles.
 - **Size**: small, medium, large or auto (the largest that fits the screen).
 - **Theme**: light, dark or system.
-- **Liquid Glass**: glass background on macOS 26+ (on by default); off uses the classic blur.
 - **Preview selected window**: shows the selected window full size at its real position while you switch.
 - **Open at login**.
 

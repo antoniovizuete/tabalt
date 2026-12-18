@@ -19,7 +19,7 @@ Windows-style Alt+Tab for macOS: **⌥⇥ switches between windows**, not betwee
 
 Includes minimized windows, windows of hidden apps and windows on other Spaces, each with a thumbnail.
 
-Menu bar item (`⌥⇥`): **Settings…** (⌘,), check for updates, quit. Settings: style (thumbnails, app icons or titles), size (small, medium, large or auto), theme (light, dark or system), Liquid Glass (macOS 26+), preview the selected window at its real position, and open at login.
+Menu bar item (`⌥⇥`): **Settings…** (⌘,), check for updates, quit. Settings: style (thumbnails, app icons or titles), size (small, medium, large or auto), theme (light, dark or system), preview the selected window at its real position, and open at login.
 
 ## Download
 
