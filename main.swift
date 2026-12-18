@@ -758,11 +758,14 @@ final class Settings: NSObject {
             w.title = "Tabalt Settings"
             w.styleMask = [.titled, .closable]
             w.isReleasedWhenClosed = false
+            w.collectionBehavior = .moveToActiveSpace // follow the user instead of staying on the Space it was first opened on
             w.center()
             window = w
         }
-        NSApp.activate()
+        // Cooperative activate() is often refused for a menu bar app while another app is frontmost.
+        NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        window?.orderFrontRegardless()
     }
 }
 
